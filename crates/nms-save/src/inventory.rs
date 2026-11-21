@@ -374,6 +374,16 @@ fn inspect_file(file: &SaveFile, limits: InventoryLimits) -> PhysicalSave {
             );
         }
     };
+    if let Ok(opened_modified) = initial.modified()
+        && opened_modified != file.modified()
+    {
+        return failed_file(
+            file,
+            FileStatus::Changing,
+            "file_changed_during_read",
+            "file modification time changed after it was enumerated".to_owned(),
+        );
+    }
     let mut raw = Vec::new();
     let read_limit = u64::try_from(limits.max_raw_bytes)
         .unwrap_or(u64::MAX)
@@ -635,6 +645,83 @@ mod tests {
         let newer = scan_inventory(&[root.path().to_path_buf()], InventoryLimits::default());
         assert_eq!(newer.saves[0].display_name, "Auto");
         assert_eq!(newer.saves[0].preferred_type, Some(PhysicalType::Auto));
+    }
+
+    #[test]
+    fn test_build_save_row_keeps_enumerated_preference_when_auto_changes_before_open() {
+        let root = TempDir::new().unwrap();
+        let account = root.path().join("DefaultUser");
+        fs::create_dir(&account).unwrap();
+        write_save(
+            &account,
+            "save.hg",
+            &valid_json("Manual 300", "Main", "XBX"),
+            300,
+        );
+        write_save(
+            &account,
+            "save2.hg",
+            &valid_json("Auto 200", "Main", "XBX"),
+            200,
+        );
+
+        let enumerated = list_saves(&account).unwrap();
+        let slot = group_into_slots(&enumerated).remove(0);
+        write_save(
+            &account,
+            "save2.hg",
+            &valid_json("Auto 400", "Main", "XBX"),
+            400,
+        );
+
+        let canonical = fs::canonicalize(root.path()).unwrap();
+        let row = build_save_row(
+            root.path(),
+            &canonical,
+            "DefaultUser",
+            "Local account 1",
+            &account,
+            &slot,
+            InventoryLimits::default(),
+        );
+        assert_eq!(row.preferred_type, Some(PhysicalType::Manual));
+        assert_eq!(row.display_name, "Manual 300");
+        assert_eq!(
+            row.manual.as_ref().unwrap().file_updated,
+            Some(FileUpdated {
+                seconds: 300,
+                nanoseconds: 0,
+            })
+        );
+        let auto = row.auto.as_ref().unwrap();
+        assert_eq!(auto.status, FileStatus::Changing);
+        assert_eq!(
+            auto.file_updated,
+            Some(FileUpdated {
+                seconds: 200,
+                nanoseconds: 0,
+            })
+        );
+        assert_eq!(auto.metadata, None);
+        assert_eq!(
+            auto.diagnostic.as_ref().unwrap().code,
+            "file_changed_during_read"
+        );
+
+        let fresh = scan_inventory(&[root.path().to_path_buf()], InventoryLimits::default());
+        assert_eq!(fresh.saves[0].preferred_type, Some(PhysicalType::Auto));
+        assert_eq!(fresh.saves[0].display_name, "Auto 400");
+        assert_eq!(
+            fresh.saves[0].auto.as_ref().unwrap().status,
+            FileStatus::MetadataReady
+        );
+        assert_eq!(
+            fresh.saves[0].auto.as_ref().unwrap().file_updated,
+            Some(FileUpdated {
+                seconds: 400,
+                nanoseconds: 0,
+            })
+        );
     }
 
     #[test]
