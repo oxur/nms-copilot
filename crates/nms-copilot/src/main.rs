@@ -169,7 +169,17 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let save_path = Some(selection.path.clone());
+    // Resolve mutable symlinks once before cache freshness checks or parsing.
+    // The selection remains the cache namespace and user-facing selector; the
+    // physical pin is the source identity used for load, watch, and MCP scope.
+    let active_source_path = pin_physical_source(&selection.path);
+    if config.watch_enabled() && active_source_path.is_none() {
+        eprintln!("Warning: could not pin the selected save path; live watching is unavailable");
+    }
+    let model_source_path = active_source_path
+        .clone()
+        .unwrap_or_else(|| selection.path.clone());
+    let save_path = Some(model_source_path.clone());
     let no_cache = cli.no_cache || !config.cache_enabled();
     let cache_path = effective_cache_path(&config, &selection);
 
@@ -182,7 +192,7 @@ fn main() {
             }
         };
 
-    let watch_config = configured_watcher(&config, save_path.as_deref());
+    let watch_config = configured_watcher(&config, active_source_path.as_deref());
     eprintln!(
         "Using save: {} ({})",
         selection.display_label, selection.origin
@@ -218,7 +228,7 @@ fn main() {
             updates,
             save_scope,
             selection.replica_id.map(|id| id.to_string()),
-            Some(selection.path.clone()),
+            active_source_path.clone(),
         );
         drop(coordinator);
         return;
@@ -238,6 +248,7 @@ fn main() {
             watch_config,
             cache_path,
             no_cache,
+            active_source_path,
             mcp_addr,
         },
     ) {
@@ -258,6 +269,7 @@ fn run_repl(
         watch_config,
         cache_path,
         no_cache,
+        active_source_path,
         mcp_addr,
     } = options;
     #[cfg(not(feature = "http"))]
@@ -281,7 +293,7 @@ fn run_repl(
     let model = Arc::new(RwLock::new(model));
     let active_model = mcp::ActiveModel::new(Arc::clone(&model)).with_selection(
         selection.replica_id.map(|id| id.to_string()),
-        Some(selection.path.clone()),
+        active_source_path.clone(),
     );
     #[cfg(feature = "http")]
     let save_scope = RegistryStore::new(None)
@@ -776,6 +788,16 @@ fn load_model(
     Ok((result.model, result.was_cached, result.save_version))
 }
 
+/// Pin an existing source path to its physical target before loading it.
+///
+/// A symlink selector is allowed for user-facing selection, but it is mutable
+/// and therefore must not be retained as the identity of an already-loaded
+/// model. `None` means the caller may still attempt checked exact-file loading,
+/// but must not project an active inventory match from that unverified path.
+fn pin_physical_source(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
 fn configured_watcher(config: &Config, save_path: Option<&Path>) -> Option<WatchConfig> {
     if !config.watch_enabled() {
         return None;
@@ -831,6 +853,7 @@ struct ReplStartOptions {
     watch_config: Option<WatchConfig>,
     cache_path: PathBuf,
     no_cache: bool,
+    active_source_path: Option<PathBuf>,
     mcp_addr: Option<SocketAddr>,
 }
 
@@ -854,14 +877,23 @@ impl ReplGeneration {
         watch_template: &Option<WatchConfig>,
         #[cfg(feature = "http")] mcp_update_owner: &mut McpUpdateOwner,
     ) -> Result<(ResolvedSelection, String), String> {
-        let before = observed_file_hint(&resolved.path)
+        let pinned_source_path = pin_physical_source(&resolved.path);
+        if watch_template.is_some() && pinned_source_path.is_none() {
+            return Err(
+                "could not identify the selected save's physical path; the current save remains active".into(),
+            );
+        }
+        let model_source_path = pinned_source_path
+            .clone()
+            .unwrap_or_else(|| resolved.path.clone());
+        let before = observed_file_hint(&model_source_path)
             .map_err(|e| format!("could not inspect selected save: {e}"))?;
         let cache_path = effective_cache_path(config, &resolved);
         // Candidate construction is deliberately cold: load_or_rebuild otherwise
         // writes a cache before the selection transaction can commit.
-        let (candidate, _, _) = load_model(Some(resolved.path.clone()), &cache_path, true)
+        let (candidate, _, _) = load_model(Some(model_source_path.clone()), &cache_path, true)
             .map_err(|e| format!("could not parse selected save: {e}"))?;
-        if observed_file_hint(&resolved.path)
+        if observed_file_hint(&model_source_path)
             .map_err(|e| format!("could not recheck selected save: {e}"))?
             != before
         {
@@ -877,7 +909,7 @@ impl ReplGeneration {
             &candidate_model.blocking_read(),
         )));
         let candidate_watch = watch_template.as_ref().map(|watch| WatchConfig {
-            save_path: resolved.path.clone(),
+            save_path: model_source_path.clone(),
             debounce: watch.debounce,
         });
         let candidate_coordinator = candidate_watch.and_then(|watch| {
@@ -924,7 +956,7 @@ impl ReplGeneration {
         self.active_model.replace_with_selection(
             Arc::clone(&candidate_model),
             committed.replica_id.map(|id| id.to_string()),
-            Some(committed.path.clone()),
+            pinned_source_path.clone(),
         );
         self.model = candidate_model;
         self.session = candidate_session;
@@ -1857,6 +1889,50 @@ mod tests {
 
         assert_eq!(watch.save_path, path);
         assert_eq!(watch.debounce, Duration::from_millis(500));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_pinned_symlink_source_survives_retarget_for_load_and_watch() {
+        use serde_json::Value;
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let first = temporary.path().join("first.json");
+        let second = temporary.path().join("second.json");
+        let alias = temporary.path().join("selected.json");
+        let mut first_save: Value =
+            serde_json::from_slice(include_bytes!("../../../data/test/save56_minimal.json"))
+                .unwrap();
+        first_save["BaseContext"]["PlayerStateData"]["UniverseAddress"]["GalacticAddress"]["VoxelX"] =
+            serde_json::json!(101);
+        let mut second_save = first_save.clone();
+        second_save["BaseContext"]["PlayerStateData"]["UniverseAddress"]["GalacticAddress"]["VoxelX"] =
+            serde_json::json!(202);
+        std::fs::write(&first, serde_json::to_vec(&first_save).unwrap()).unwrap();
+        std::fs::write(&second, serde_json::to_vec(&second_save).unwrap()).unwrap();
+        symlink(&first, &alias).unwrap();
+
+        let pinned = pin_physical_source(&alias).expect("resolve physical target");
+        assert_eq!(pinned, std::fs::canonicalize(&first).unwrap());
+        let mut config = Config::default();
+        config.cache.enabled = false;
+        let watch = configured_watcher(&config, Some(&pinned)).expect("watch enabled");
+        std::fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+
+        let (model, _, _) = load_model(
+            Some(pinned.clone()),
+            &temporary.path().join("unused-cache"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(model.player_position().unwrap().voxel_x(), 101);
+        assert_eq!(watch.save_path, pinned);
+        assert_eq!(
+            pin_physical_source(&alias),
+            Some(std::fs::canonicalize(&second).unwrap())
+        );
     }
 
     #[test]

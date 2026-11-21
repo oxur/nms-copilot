@@ -312,9 +312,11 @@ fn conventional_inventory_candidates(
 }
 
 fn same_physical_source(first: &Path, second: &Path) -> bool {
-    match (std::fs::canonicalize(first), std::fs::canonicalize(second)) {
-        (Ok(first), Ok(second)) => first == second,
-        _ => first == second,
+    // `first` is the physical source pinned when the active model was loaded.
+    // Never resolve it again: it must not follow a retargeted selector symlink.
+    match std::fs::canonicalize(second) {
+        Ok(second) => first == second,
+        Err(_) => first == second,
     }
 }
 
@@ -428,5 +430,48 @@ mod tests {
                 .to_string()
                 .contains(active_path.to_str().unwrap())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_conventional_inventory_uses_pinned_source_after_alias_retarget() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let root = temporary.path().join("saves");
+        let first_account = root.join("AccountA");
+        let second_account = root.join("AccountB");
+        std::fs::create_dir_all(&first_account).unwrap();
+        std::fs::create_dir_all(&second_account).unwrap();
+        let first = first_account.join("save.hg");
+        let second = second_account.join("save.hg");
+        let alias = temporary.path().join("selected.hg");
+        for (path, name) in [(&first, "Physical A"), (&second, "Physical B")] {
+            let mut save: Value =
+                serde_json::from_slice(include_bytes!("../../../data/test/save56_minimal.json"))
+                    .unwrap();
+            save["CommonStateData"]["SaveName"] = json!(name);
+            std::fs::write(path, serde_json::to_vec(&save).unwrap()).unwrap();
+        }
+        symlink(&first, &alias).unwrap();
+        let pinned = std::fs::canonicalize(&alias).unwrap();
+        std::fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+        let store = RegistryStore::new(Some(temporary.path().join("app"))).unwrap();
+
+        let inventory =
+            project_inventory_with_root(&store, None, Some(&pinned), Some(root)).unwrap();
+        let saves = inventory["saves"].as_array().unwrap();
+        let first_row = saves
+            .iter()
+            .find(|row| row["in_game_name"] == "Physical A")
+            .unwrap();
+        let second_row = saves
+            .iter()
+            .find(|row| row["in_game_name"] == "Physical B")
+            .unwrap();
+        assert_eq!(first_row["active"], true);
+        assert_eq!(second_row["active"], false);
+        assert!(!inventory.to_string().contains(alias.to_str().unwrap()));
     }
 }
