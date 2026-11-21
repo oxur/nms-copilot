@@ -9,3 +9,4 @@ Enter independent arc composition after local child acceptance. Unify the indepe
 | Assignment | Issued | Previous | Why |
 |---|---|---|---|
 | [cc-prompt.md](cc-prompt.md) | 2026-11-20 | — | Open MCP read scope against accepted safe switching |
+| [cc-prompt-iteration02.md](cc-prompt-iteration02.md) | 2026-11-21 | [cc-prompt.md](cc-prompt.md) | Fresh independent review returned four composition findings. |

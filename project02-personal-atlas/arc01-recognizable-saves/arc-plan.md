@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.8 — 2026-11-21. Status: all five slices independently accepted locally. Arc composition review and operator/hosted gates are tracked separately.
+Version: 1.9 — 2026-11-21. Status: local composition returned for scoped correction after fresh independent review.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -73,3 +73,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.7 — 2026-11-20:** Independently accept Slice04 at `38ea7f2`. Reproduced and repaired watched-path occupant replacement and per-file cache identity in the same runtime contract. Open Slice05 from that exact candidate, preserving the household and hosted exit gates.
 
 - **1.8 — 2026-11-21:** Independently accept scoped MCP at `1331141`. Compose the reviewed seven source commits on current main at `7fbbe49` and reproduce native validation before the fresh arc gate.
+
+- **1.9 — 2026-11-21:** Preserve initial composition `7fbbe49` and its passing tests. Fresh review reproduced stale names/fresh conflict and conventional active-row gaps, a post-replace durability split, and an in-flight notification ordering gap in source. [Issue a corrective iteration](slice05-scoped-mcp/cc-prompt-iteration02.md) and reopen affected runtime/inventory checks. External approval remains specific to the eventual reviewed revision.
