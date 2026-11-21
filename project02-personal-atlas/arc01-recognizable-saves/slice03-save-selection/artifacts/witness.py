@@ -1,4 +1,5 @@
 """Isolated selection and startup witness. Run from the source worktree."""
+import argparse
 import errno
 import fcntl
 import hashlib
@@ -188,7 +189,7 @@ def headless_location(f, argv=(), cache=False):
             proc.wait()
 
 
-def native(f):
+def native(f, physical_cache_namespace):
     before=f.registry_bytes()
     def cancel(expect,write):
         expect('Choose a save')
@@ -262,8 +263,13 @@ def native(f):
     copied,_=headless_location(f,argv=['--profile','Collision Copy'],cache=True)
     assert json.loads(source['contents'][0]['text'])['voxel_x']==101
     assert json.loads(copied['contents'][0]['text'])['voxel_x']==515
-    paths=sorted(f.app.glob('profiles-cache/*/galaxy.rkyv'))
-    assert len(paths)==2,paths
+    if physical_cache_namespace:
+        paths=sorted(f.app.glob('profiles-cache/*/save.hg/galaxy.rkyv'))
+        replica_namespaces={path.parent.parent.name for path in paths}
+    else:
+        paths=sorted(f.app.glob('profiles-cache/*/galaxy.rkyv'))
+        replica_namespaces={path.parent.name for path in paths}
+    assert len(paths)==2 and len(replica_namespaces)==2,paths
     print('PASS: native PTY Escape, Ctrl-C, blank Enter, stale confirmation, deliberate choice, remembered startup, and one-shot headless scope')
 
 
@@ -306,7 +312,7 @@ def legacy_variants(f):
     print('PASS: all historical file/directory forms and configured selection after removing keys')
 
 
-def run():
+def run(physical_cache_namespace=False):
     with tempfile.TemporaryDirectory(prefix='nms-slice03-cdc.') as d:
         f=Fixture(d)
         orig_config=f.config.read_bytes()
@@ -389,7 +395,7 @@ def run():
         population(Fixture(d,conventional=True))
 
     with tempfile.TemporaryDirectory(prefix='nms-slice03-native.') as d:
-        native(Fixture(d))
+        native(Fixture(d), physical_cache_namespace)
 
     with tempfile.TemporaryDirectory(prefix='nms-slice03-host.') as d:
         f = Fixture(d, conventional=True)
@@ -431,4 +437,7 @@ def run():
 
 
 if __name__=='__main__':
-    run()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--physical-cache-namespace', action='store_true',
+                        help='assert the Slice04 cache layout when replaying composed Arc01')
+    run(parser.parse_args().physical_cache_namespace)

@@ -1,0 +1,9 @@
+# CC correction — active source after symlink retarget
+
+Corrective source base `ab010f4cba8134ad15a8fc28fbdee18ca2b4187e`. Independent review used its exact default binary on synthetic saves and the equivalent local composition at `5c0c1dad7c12b2e75cb308bbc9085aaf944388bc`. The healthy controls from iteration 02 retain their receipts.
+
+Use `--save` with alias L pointing to conventional save A, with watcher disabled. Headless MCP returns voxel 101 and lists A as active. Atomically retarget L to B while the same server still runs. The default model remains A at voxel 101, while `list_saves` marks B as active. The route holds the mutable alias and resolves it again at inventory time.
+
+Pin the physical path used to load the model before reading it and carry that pinned identity with the active model for headless and interactive publication. Compare scanned inventory paths with that pinned identity without re-resolving the live route's stored path. Keep exact source recovery, paths outside inventory, registered IDs and physical cache/separate source semantics. If an exact symlink starts a watcher, watch the physical source used by the model so changing the alias does not label a different model as the prior slot. Where canonicalization cannot establish identity, keep checked exact-file support without projecting an unverified active match. No filesystem path should be exposed on MCP.
+
+Add a focused regression and run format, lint, affected tests and no-default Copilot checking. Review the same-platform current fixture, supported symlink startup and older autosave. CDC will run a process retarget control against the exact pin and repeat native composition. Keep the source correction small and release a clean exact-path local commit with both contiguous trailers. Append a short new receipt to the Slice05 report. No external publication or real household saves.

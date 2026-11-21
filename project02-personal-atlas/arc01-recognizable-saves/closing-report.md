@@ -2,7 +2,7 @@
 
 ## Verdict
 
-The initial local composed candidate passed its recorded synthetic journey and suites. Fresh independent review returned four additional deficiencies before arc acceptance. Household and hosted gates remain open.
+Independent review returned the initial composition for four corrections. The next composition repaired the checked selector and durable live-switch findings, and a fresh independent replay found an active-path retargeting gap. Household and hosted gates remain open.
 
 The capability is recognizable saves and safe selection across the one-shot CLI, native REPL and MCP. The local candidate includes durable identity/aliases, deliberate startup and migration, an active-session switch, and isolated read-only MCP scopes. Local source `1331141b0c99d4caa751f8f60f432fa65fd08863` on `codex/project02-arc01-inventory` and local integration `7fbbe494486eb3de3559139bc2a90589101e1c22` on `codex/project02-arc01` are separate receipts. The integration base is `57da638330749ccbc88597da2b476c0962fda5a0`.
 
@@ -31,6 +31,16 @@ Independent process tests retained exact registry/config and game bytes across r
 The seven-commit range comparison reported seven equivalent patches with no merges. Runtime source, lockfile and user docs match the reviewed source tree. Upstream main was confirmed by Git read before composing. Independent lint/format passed on arm64 macOS with Rust 1.99.1. Locked all-feature native workspace: 55 suites, 1,329 passed, 0 failed, 0 ignored. Locked no-HTTP Copilot: 13 suites, 320 passed, 0 failed, 0 ignored. The upstream build helper passed 23 planning-worktree fixtures. No hosted platform result is asserted.
 
 **Returned for correction.** The fresh `arc_review` context verified both Git pins and equivalent patches, checked 1,329 workspace and 320 no-HTTP receipts, and replayed all six MCP groups plus switch, watched identity, CLI command families and replica identity. Additional controls exposed stale in-game names and conflict status, a missing active marker for an exact conventional file, and a visible registry replacement with the old active MCP model when directory sync failed. [The native fault replay](slice05-scoped-mcp/artifacts/durability-replay.py) preserves that observation. Source inspection found in-flight old notifications could continue emitting after model replacement. The [corrective assignment](slice05-scoped-mcp/cc-prompt-iteration02.md) records the requirements. The existing positive receipts are retained for the initial revision.
+
+## First correction composition
+
+Source `ab010f4cba8134ad15a8fc28fbdee18ca2b4187e` was rebased on the verified main as `5c0c1dad7c12b2e75cb308bbc9085aaf944388bc`, tree `0a1e16658013c923e8c5251c4c1f822a290d612d`. CDC and `arc_review` confirmed eight matching patch IDs and zero merges. Two early rebased commit messages now put both co-authors in one Git-parsed trailer paragraph. The original commits and original composition are retained. Local arm64 macOS Rust 1.91.0 passed `cargo check --locked --workspace --all-targets --all-features --offline`.
+
+On the exact source binaries, independent native replay passed each fresh-name, missing duplicate, unreadable source, alias ambiguity, immediate conflict and recovery control, plus conventional preferred/older autosave, stable symlink, and unlisted exact file. The directory-only fault left the live connection and fresh CLI on B at voxel 202 and reported the failed durability sync. Config and save bytes matched. All six original MCP groups, four REPL switch groups and the watcher identity replay passed. CC's restricted native fault replay failed at localhost bind. CDC's first composed run reached the archived Slice03 cache-name check; the archived witness expected the old per-replica layout. The repeat selected the explicit Slice04 per-file layout and asserted exactly two `save.hg` caches in distinct replica namespaces. The original layout remains the witness default for Slice03.
+
+**Returned for physical identity correction.** With watch disabled, atomically retargeting the startup symlink from A to B left the model at voxel 101 and made B the inventory's active row. CDC independently reproduced this on the fingerprinted exact `ab010f4` build. The [native replay](slice05-scoped-mcp/artifacts/composition-corrections.py) preserves the previous behavior with `--expect-retarget-disagreement`. The [next assignment](slice05-scoped-mcp/cc-prompt-iteration03.md) pins the loaded path in the generation.
+
+The routed notification test establishes that a held application send is cancelled before transport handoff and subsequent sends from that generation stop. rmcp may deliver a notification after a switch if its transport queue already accepted it before the switch. This is the delivery boundary of a prior observation. The native same-listener tests continue to exercise the active generation's resource invalidations.
 
 ## Remaining arc and project dispositions
 

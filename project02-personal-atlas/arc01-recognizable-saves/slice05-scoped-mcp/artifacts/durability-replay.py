@@ -37,8 +37,9 @@ with tempfile.TemporaryDirectory(prefix='nms-arc-post-rename.') as path:
         if args.expect_disagreement:
             expect('Could not switch saves: could not remember selected save: profile registry was committed, but directory durability sync failed')
         else:
-            expect(re.compile(rb'(?i)directory durability sync failed'))
+            expect('Now using Twin name')
             expect(re.compile(rb'(?i)(reset|cleared)'))
+            expect(re.compile(rb'(?i)directory durability sync failed'))
         ready(expect)
         actual = rpc.location()['voxel_x']
         assert fixture.registry_bytes() != old_registry
