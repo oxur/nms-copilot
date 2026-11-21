@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.7 — 2026-11-20. Status: active in Autonomous Mode. Slice05 execution opened. Slices01–04 independently accepted locally.
+Version: 1.8 — 2026-11-21. Status: all five slices independently accepted locally. Arc composition review and operator/hosted gates are tracked separately.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -37,7 +37,7 @@ Completed assignment: [Slice02 durable profiles and aliases](slice02-durable-pro
 | 04 — [Safe REPL switching](slice04-safe-repl-switching/slice-plan.md) | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
 | 05 — [Scoped MCP and arc composition](slice05-scoped-mcp/slice-plan.md) | MCP inventory/explicit read scope through the same service; four-save cross-interface journey, migration/registry contention/recovery and native switch witness | Accepted relevant child capabilities. No implicit mutation of human selection, journal authorship or catalog requirement. This slice includes remaining product wiring, not an evidence-only substitute. |
 
-Slices01–04 are independently accepted on the local branch. [Slice03](slice03-save-selection/cdc-verification.md) pinned shared selection, migration and native startup at `24aa097`. [Slice04](slice04-safe-repl-switching/cdc-verification.md) independently accepted coherent session switching at `38ea7f2`. [Slice05](slice05-scoped-mcp/cc-prompt.md) is the current assignment. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
+Slices01–04 are independently accepted on the local branch. [Slice03](slice03-save-selection/cdc-verification.md) pinned shared selection, migration and native startup at `24aa097`. [Slice04](slice04-safe-repl-switching/cdc-verification.md) independently accepted coherent session switching at `38ea7f2`. [Slice05](slice05-scoped-mcp/cdc-verification.md) is independently accepted at `1331141`. [Arc assembly](closing-report.md) holds the composition and remaining gates. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
 
 ## Decisions and held work
 
@@ -71,3 +71,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.6 — 2026-11-20:** Independently accept Slice03 at `24aa097` after the native chooser, deliberate reopen and historical TOML checks. Open Slice04 from that exact local revision for coherent REPL switching.
 
 - **1.7 — 2026-11-20:** Independently accept Slice04 at `38ea7f2`. Reproduced and repaired watched-path occupant replacement and per-file cache identity in the same runtime contract. Open Slice05 from that exact candidate, preserving the household and hosted exit gates.
+
+- **1.8 — 2026-11-21:** Independently accept scoped MCP at `1331141`. Compose the reviewed seven source commits on current main at `7fbbe49` and reproduce native validation before the fresh arc gate.
