@@ -11,3 +11,4 @@ Required verification is native terminal and actual localhost MCP behavior, a co
 | [cc-prompt.md](cc-prompt.md) | 2026-11-20 | — | Open safe REPL switching from the accepted Slice03 source |
 | [cc-prompt-iteration02.md](cc-prompt-iteration02.md) | 2026-11-20 | [cc-prompt.md](cc-prompt.md) | Reproduced a foreign occupant being applied under the watched registered identity. Keep identity pinned before applying watcher changes. |
 | [cc-prompt-iteration03.md](cc-prompt-iteration03.md) | 2026-11-20 | [cc-prompt-iteration02.md](cc-prompt-iteration02.md) | Reproduced warm startup loading the no-longer-preferred file from the same replica cache. Bind the cache to the concrete selected file. |
+| [cc-prompt-iteration04.md](cc-prompt-iteration04.md) | 2026-11-20 | [cc-prompt-iteration03.md](cc-prompt-iteration03.md) | Native replay exposed historical status presented as current and a stale completion doctest. |
