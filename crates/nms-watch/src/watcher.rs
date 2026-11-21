@@ -286,6 +286,7 @@ struct SourceSnapshot {
     player_state: PlayerState,
     save_version: u32,
     discovery_names: DiscoveryNames,
+    native_save_evidence: nms_save::NativeSaveEvidence,
 }
 
 impl SourceSnapshot {
@@ -296,6 +297,7 @@ impl SourceSnapshot {
             player_state: save.player_state().clone(),
             save_version: save.root().version,
             discovery_names: nms_graph::extract::extract_discovery_names_from_validated(&save),
+            native_save_evidence: save.native_save_evidence().clone(),
         })
     }
 }
@@ -386,7 +388,7 @@ fn send_observation(
 /// offset panic on 32-bit targets or invalid bundled-mapping panic.
 pub fn start_watching(config: WatchConfig) -> Result<WatchHandle, WatchError> {
     let (sender, receiver) = mpsc::channel();
-    let owner = start_watching_inner(config, UpdateSender::Delta(sender))?;
+    let owner = start_watching_inner(config, UpdateSender::Delta(sender), None)?;
     Ok(WatchHandle {
         receiver,
         _owner: owner,
@@ -427,7 +429,7 @@ pub fn start_watching(config: WatchConfig) -> Result<WatchHandle, WatchError> {
 /// offset panic on 32-bit targets or invalid bundled-mapping panic.
 pub fn start_watching_updates(config: WatchConfig) -> Result<WatchUpdateHandle, WatchError> {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let owner = start_watching_inner(config, UpdateSender::Full(sender))?;
+    let owner = start_watching_inner(config, UpdateSender::Full(sender), None)?;
     Ok(WatchUpdateHandle {
         receiver,
         _owner: owner,
@@ -464,8 +466,18 @@ pub fn start_watching_updates(config: WatchConfig) -> Result<WatchUpdateHandle, 
 pub fn start_watching_observations(
     config: WatchConfig,
 ) -> Result<WatchObservationHandle, WatchError> {
+    start_watching_observations_pinned(config, None)
+}
+
+/// Start an observation watcher pinned to one checked native save identity.
+/// Registered replicas use this so a different occupant at the same path is
+/// not applied. Legacy exact-path callers retain unrestricted semantics.
+pub fn start_watching_observations_pinned(
+    config: WatchConfig,
+    expected: Option<nms_save::KnownNativeSaveIdentity>,
+) -> Result<WatchObservationHandle, WatchError> {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let owner = start_watching_inner(config, UpdateSender::Observations(sender))?;
+    let owner = start_watching_inner(config, UpdateSender::Observations(sender), expected)?;
     Ok(WatchObservationHandle {
         receiver,
         _owner: owner,
@@ -475,6 +487,7 @@ pub fn start_watching_observations(
 fn start_watching_inner(
     config: WatchConfig,
     sender: UpdateSender,
+    expected_identity: Option<nms_save::KnownNativeSaveIdentity>,
 ) -> Result<WatchOwner, WatchError> {
     if !config.save_path.exists() {
         return Err(WatchError::SaveNotFound(config.save_path));
@@ -484,6 +497,11 @@ fn start_watching_inner(
 
     let initial_source =
         SourceSnapshot::from_file(&save_path).map_err(|e| WatchError::ParseError(e.to_string()))?;
+    if expected_identity
+        .is_some_and(|expected| !expected.matches(&initial_source.native_save_evidence))
+    {
+        return Err(WatchError::IdentityMismatch);
+    }
 
     // Channel for notify events (internal)
     let (notify_tx, notify_rx) = mpsc::channel();
@@ -515,6 +533,7 @@ fn start_watching_inner(
         .spawn(move || {
             let mut source = initial_source;
             let mut failure_streak = ParseFailureStreak::default();
+            let mut identity_mismatch_reported = false;
 
             while !shutdown_worker.load(Ordering::Acquire) {
                 let events = match notify_rx.recv_timeout(Duration::from_millis(100)) {
@@ -544,6 +563,16 @@ fn start_watching_inner(
                 // Re-parse save file
                 match SourceSnapshot::from_file(&save_path_bg) {
                     Ok(new_source) => {
+                        if expected_identity.is_some_and(|expected| {
+                            !expected.matches(&new_source.native_save_evidence)
+                        }) {
+                            if !identity_mismatch_reported {
+                                eprintln!("Warning: save identity changed; registered replica update was ignored");
+                                identity_mismatch_reported = true;
+                            }
+                            continue;
+                        }
+                        identity_mismatch_reported = false;
                         failure_streak.record_success();
                         let delta = compute_delta(&source.snapshot, &new_source.snapshot);
                         let changed = !delta.is_empty()
@@ -688,6 +717,69 @@ mod tests {
         let replaced = save.replace("\"Record\": []", &format!("\"Record\": [{row}]"));
         assert_ne!(replaced, save, "watcher fixture record placeholder exists");
         replaced.into_bytes()
+    }
+
+    fn save_bytes_with_native_id(reality: u8, voxel: i16, native_id: &str) -> Vec<u8> {
+        let mut save = String::from_utf8(save_bytes(reality, voxel)).expect("fixture is UTF-8");
+        save = save.replace(
+            "\"SaveName\": \"LiveWatch\",",
+            &format!("\"SaveName\": \"LiveWatch\", \"SaveUniversalId\": {native_id},"),
+        );
+        save.into_bytes()
+    }
+
+    #[test]
+    fn test_pinned_observation_rejects_foreign_identity_and_resumes_normalized_restore() {
+        let _guard = native_watch_test_guard();
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("save.json");
+        std::fs::write(&path, save_bytes_with_native_id(0, 0, "1888"))
+            .expect("write registered identity");
+        let config = || WatchConfig {
+            save_path: path.clone(),
+            debounce: Duration::from_millis(20),
+        };
+        let pinned = start_watching_observations_pinned(
+            config(),
+            std::num::NonZeroU64::new(1888).map(nms_save::KnownNativeSaveIdentity::new),
+        )
+        .expect("start registered watcher with checked identity");
+
+        std::fs::write(&path, save_bytes_with_native_id(0, 4, "\"1888\""))
+            .expect("write normalized decimal representation");
+        let valid = pinned
+            .receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("same native identity update is accepted");
+        assert_eq!(valid.update.player_state.current_address.voxel_x(), 4);
+
+        std::fs::write(&path, save_bytes_with_native_id(0, 7, "411"))
+            .expect("replace source with another occupant");
+        assert!(matches!(
+            pinned.receiver.recv_timeout(Duration::from_millis(500)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        std::fs::write(&path, save_bytes_with_native_id(0, 9, "\"0x760\""))
+            .expect("restore expected identity with hexadecimal representation");
+        let restored = pinned
+            .receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("restored expected identity resumes updates");
+        assert_eq!(restored.update.player_state.current_address.voxel_x(), 9);
+
+        let legacy =
+            start_watching_observations(config()).expect("start unrestricted exact-path watcher");
+        std::fs::write(&path, save_bytes_with_native_id(0, 11, "411"))
+            .expect("write foreign identity to legacy path");
+        let unrestricted = legacy
+            .receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("legacy exact-path watcher keeps reporting changes");
+        assert_eq!(
+            unrestricted.update.player_state.current_address.voxel_x(),
+            11
+        );
     }
 
     fn save_bytes_with_system_dm(dm: &str, address: &str, version: u32, units: u64) -> Vec<u8> {

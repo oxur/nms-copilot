@@ -219,7 +219,7 @@ Start with a save file, then explore without repeating its path. The transcript 
 ```text
 $ nms-copilot --save /path/to/save.hg
 
-[Euclid | 644 planets] 🚀 set position "Acadia National Park"
+[main - Xbox | Euclid | 644 planets] 🚀 set position "Acadia National Park"
 Position set to Acadia National Park
 
 [Euclid | 644 planets] 🚀 find --biome Lava --nearest 3
@@ -242,6 +242,10 @@ Selecting a galaxy changes the view; your physical location still comes from the
 
 | REPL command | What it does |
 |--------------|--------------|
+| `saves` | List registered saves, slots, status, and the active replica without changing selection |
+| `use "alias or save name"` | Switch to an exact registered alias/name/profile ID/replica ID |
+| `use --account "Xbox saves" --slot 3` | Switch by exact account and one-based slot |
+| `use` | Open the native chooser; Escape or Ctrl-C cancels and keeps the current save |
 | `galaxy [index-or-name]` | Show discovered galaxies or select a galaxy view |
 | `set position <base>` | Use a named base as the distance reference |
 | `set biome <biome>` | Set the default biome for searches and routes |
@@ -253,6 +257,8 @@ Selecting a galaxy changes the view; your physical location still comes from the
 | `help` / `exit` / `quit` | Show help or end the session |
 
 `last` keeps the response as it appeared when you ran the query. Run the query again for current data. `info` reports the loaded model and physical player location; `status` reports your session settings. See [REPL exploration](docs/exploration.md) for galaxy views, reference positions, and session behavior.
+
+Use double quotes around selectors with spaces or Unicode. Tab completes command names; model-backed base and system suggestions follow the active save after a successful switch. The history editor stays open, so the existing file-backed command history is retained.
 
 ---
 

@@ -50,7 +50,7 @@ use nms_cache::CacheData;
 use nms_core::SaveUpdate;
 use nms_core::delta::DiscoveryNames;
 use nms_graph::GalaxyModel;
-use nms_watch::{WatchConfig, WatchObservationHandle, start_watching_observations};
+use nms_watch::{WatchConfig, WatchObservationHandle};
 use tokio::sync::RwLock;
 
 pub use nms_mcp::AppliedSaveUpdate;
@@ -166,6 +166,7 @@ impl std::error::Error for CoordinatorStartError {}
 /// warning to stderr fails.
 pub struct LiveSaveCoordinator {
     shutdown: Arc<AtomicBool>,
+    active: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     observers: Arc<Mutex<Vec<mpsc::Sender<AppliedSaveUpdate>>>>,
 }
@@ -242,9 +243,60 @@ impl LiveSaveCoordinator {
         watch: WatchConfig,
         cache_path: Option<PathBuf>,
     ) -> Result<Self, CoordinatorStartError> {
-        Self::start_with_writer(model, watch, cache_path, nms_cache::write_cache)
+        Self::start_with_identity_writer(
+            model,
+            watch,
+            cache_path,
+            None,
+            true,
+            nms_cache::write_cache,
+        )
     }
 
+    /// Start a coordinator pinned to a known registered native identity.
+    ///
+    /// Exact-path and provisional callers should use [`Self::start`]; a known
+    /// registered replica uses this method to reject a replacement occupant.
+    pub fn start_registered(
+        model: Arc<RwLock<GalaxyModel>>,
+        watch: WatchConfig,
+        cache_path: Option<PathBuf>,
+        native_identity: Option<nms_save::KnownNativeSaveIdentity>,
+    ) -> Result<Self, CoordinatorStartError> {
+        Self::start_with_identity_writer(
+            model,
+            watch,
+            cache_path,
+            native_identity,
+            true,
+            nms_cache::write_cache,
+        )
+    }
+
+    /// Prepare a registered coordinator without applying queued observations
+    /// or writing cache until [`Self::activate`] is called after publication.
+    pub fn start_registered_paused(
+        model: Arc<RwLock<GalaxyModel>>,
+        watch: WatchConfig,
+        cache_path: Option<PathBuf>,
+        native_identity: Option<nms_save::KnownNativeSaveIdentity>,
+    ) -> Result<Self, CoordinatorStartError> {
+        Self::start_with_identity_writer(
+            model,
+            watch,
+            cache_path,
+            native_identity,
+            false,
+            nms_cache::write_cache,
+        )
+    }
+
+    /// Release a prepared coordinator to process its queued watcher events.
+    pub fn activate(&self) {
+        self.active.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
     fn start_with_writer<W>(
         model: Arc<RwLock<GalaxyModel>>,
         watch: WatchConfig,
@@ -254,11 +306,28 @@ impl LiveSaveCoordinator {
     where
         W: Fn(&CacheData, &Path) -> Result<(), nms_cache::CacheError> + Send + 'static,
     {
-        let watcher = start_watching_observations(watch).map_err(CoordinatorStartError::Watch)?;
+        Self::start_with_identity_writer(model, watch, cache_path, None, true, writer)
+    }
+
+    fn start_with_identity_writer<W>(
+        model: Arc<RwLock<GalaxyModel>>,
+        watch: WatchConfig,
+        cache_path: Option<PathBuf>,
+        native_identity: Option<nms_save::KnownNativeSaveIdentity>,
+        start_active: bool,
+        writer: W,
+    ) -> Result<Self, CoordinatorStartError>
+    where
+        W: Fn(&CacheData, &Path) -> Result<(), nms_cache::CacheError> + Send + 'static,
+    {
+        let watcher = nms_watch::start_watching_observations_pinned(watch, native_identity)
+            .map_err(CoordinatorStartError::Watch)?;
         let observers = Arc::new(Mutex::new(Vec::<mpsc::Sender<AppliedSaveUpdate>>::new()));
         let observers_for_worker = Arc::clone(&observers);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_for_worker = Arc::clone(&shutdown);
+        let active = Arc::new(AtomicBool::new(start_active));
+        let active_for_worker = Arc::clone(&active);
         let worker = thread::Builder::new()
             .name("nms-live-save-coordinator".into())
             .spawn(move || {
@@ -268,12 +337,14 @@ impl LiveSaveCoordinator {
                     cache_path,
                     observers_for_worker,
                     shutdown_for_worker,
+                    active_for_worker,
                     writer,
                 );
             })
             .map_err(CoordinatorStartError::Worker)?;
         Ok(Self {
             shutdown,
+            active,
             worker: Some(worker),
             observers,
         })
@@ -324,11 +395,16 @@ fn run_worker<W>(
     cache_path: Option<PathBuf>,
     observers: Arc<Mutex<Vec<mpsc::Sender<AppliedSaveUpdate>>>>,
     shutdown: Arc<AtomicBool>,
+    active: Arc<AtomicBool>,
     writer: W,
 ) where
     W: Fn(&CacheData, &Path) -> Result<(), nms_cache::CacheError>,
 {
     while !shutdown.load(Ordering::Acquire) {
+        if !active.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
         match watcher.receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(observation) => {
                 let (notifications, names_changed, cache_data) = {
@@ -639,6 +715,54 @@ mod tests {
         );
         assert!(persisted.bases.is_empty());
         drop(coordinator);
+    }
+
+    #[test]
+    fn test_paused_registered_coordinator_defers_update_and_cache_until_activation() {
+        let directory = tempfile::tempdir().expect("temporary save directory");
+        let save = directory.path().join("save.json");
+        let cache = directory.path().join("candidate-cache.rkyv");
+        std::fs::write(&save, save_json(7)).expect("write initial save");
+        let parsed = nms_save::parse_save(&save_json(7)).expect("parse initial save");
+        let model = Arc::new(RwLock::new(GalaxyModel::from_save(&parsed)));
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writes_for_worker = Arc::clone(&writes);
+        let coordinator = LiveSaveCoordinator::start_with_identity_writer(
+            Arc::clone(&model),
+            WatchConfig {
+                save_path: save.clone(),
+                debounce: Duration::from_millis(20),
+            },
+            Some(cache.clone()),
+            None,
+            false,
+            move |_data, _path| {
+                writes_for_worker.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .expect("prepare paused candidate coordinator");
+        let updates = coordinator.subscribe();
+
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(&save, save_json(70)).expect("write candidate update");
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            model.blocking_read().player_state.as_ref().unwrap().units,
+            7
+        );
+        assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(matches!(updates.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        coordinator.activate();
+        let event = wait_for_event(&updates);
+        assert_eq!(event.update.player_state.units, 70);
+        assert_eq!(
+            model.blocking_read().player_state.as_ref().unwrap().units,
+            70
+        );
+        assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!cache.exists());
     }
 
     #[test]

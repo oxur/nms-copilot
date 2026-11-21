@@ -3,7 +3,7 @@
 //! This parser accepts one interactive command line after the model is loaded;
 //! it is separate from the one-shot `nms` CLI. Its commands are `find`, `show`,
 //! `stats`, `convert`, `route`, `galaxy`, `set`, `reset`, `list`, `map`,
-//! `status`, `info`, `help`, `exit`, and `quit`.
+//! `status`, `info`, `saves`, `use`, `help`, `exit`, and `quit`.
 //!
 //! `find` accepts optional `--biome`, `--infested`, `--within`, `--nearest`,
 //! `--named`, `--discoverer`, and `--from` values; omitted options are `None`
@@ -209,6 +209,26 @@ pub enum Action {
 
     /// Display save file summary.
     Info,
+
+    /// List registered saves without changing the active selection.
+    Saves,
+
+    /// Deliberately switch the active save, or open the native chooser.
+    Use {
+        /// Exact alias, save name, profile ID, or replica ID.
+        selector: Option<String>,
+        /// Exact registered account alias or ID (requires --slot).
+        #[arg(
+            long,
+            value_name = "ACCOUNT",
+            requires = "slot",
+            conflicts_with = "selector"
+        )]
+        account: Option<String>,
+        /// One-based registered slot (requires --account).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=15), requires = "account", conflicts_with = "selector")]
+        slot: Option<u8>,
+    },
 
     /// Show help for REPL commands.
     Help,
@@ -502,6 +522,32 @@ mod tests {
             }
             _ => panic!("Expected Show Base"),
         }
+    }
+
+    #[test]
+    fn test_parse_use_accepts_quoted_unicode_and_exact_account_slot() {
+        assert!(
+            matches!(parse_line("use \"Étoile bleue\"").unwrap(), Some(Action::Use { selector: Some(value), account: None, slot: None }) if value == "Étoile bleue")
+        );
+        assert!(
+            matches!(parse_line("use --account \"Mes sauvegardes\" --slot 3").unwrap(), Some(Action::Use { selector: None, account: Some(account), slot: Some(3) }) if account == "Mes sauvegardes")
+        );
+        assert!(matches!(
+            parse_line("use").unwrap(),
+            Some(Action::Use {
+                selector: None,
+                account: None,
+                slot: None
+            })
+        ));
+        assert!(matches!(parse_line("saves").unwrap(), Some(Action::Saves)));
+    }
+
+    #[test]
+    fn test_parse_use_rejects_incomplete_or_mixed_account_selector() {
+        assert!(parse_line("use --account Xbox").is_err());
+        assert!(parse_line("use --slot 3").is_err());
+        assert!(parse_line("use main --account Xbox --slot 3").is_err());
     }
 
     #[test]

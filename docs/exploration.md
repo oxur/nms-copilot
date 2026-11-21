@@ -8,6 +8,21 @@ nms-copilot --save /path/to/save.hg
 
 Commands below are entered inside the REPL. Base names are examples; substitute names from `list bases`.
 
+## Listing and switching saves
+
+`saves` shows the shared registered inventory and the active replica. It is read-only: listing does not refresh registrations or remember a choice. Switch with an exact alias, current game name, profile ID, or replica ID; quote labels containing spaces or Unicode. For duplicates, use the profile or replica ID printed in the list. The account/slot form uses the same exact resolver:
+
+```text
+saves
+use "main - Xbox"
+use 00000000-0000-4000-8000-000000000000
+use --account "Xbox saves" --slot 3
+```
+
+Bare `use` opens the native chooser in a terminal. Escape or Ctrl-C cancels without changing the active save. A successful switch follows that save's player position, resets the previous query result and manual position/biome/galaxy/range choices, then reapplies the configured range default. The prompt and `status` identify the active save and current galaxy/reference. The in-game context is reported as unavailable when the checked model does not retain it.
+
+Use Tab to complete command names. Base and system suggestions are rebuilt for the new save after switching. The same editor instance remains open, preserving file-backed history at `~/.nms-copilot/history.txt`.
+
 ## Galaxy view and reference position
 
 The selected galaxy is the view you are exploring. Your physical location comes from the save. A distance query also needs a reference position, which follows the player until you choose a base.
@@ -71,4 +86,4 @@ Enter `map` for the full-screen galaxy, region, and local views. Use the map's h
 
 The map captures a snapshot when opened. Background save ingestion, cache writes, and MCP queries continue while it is open; reopen the map to see newer atlas data. The map projects voxel X/Z rather than displaying all three spatial dimensions.
 
-`find`, `show`, `stats`, `route`, `convert`, and `list` are shared with the CLI. `saves`, `export`, `import`, and shell-script `completions` are currently CLI-only. See [data interchange](data-interchange.md) for exports/imports and [live atlas behavior](live-atlas.md) for changes received during play.
+`find`, `show`, `stats`, `route`, `convert`, and `list` are shared with the CLI. `saves` and `use` are REPL session commands; `export`, `import`, and shell-script `completions` remain CLI-only. See [data interchange](data-interchange.md) for exports/imports and [live atlas behavior](live-atlas.md) for changes received during play.

@@ -108,7 +108,7 @@ pub use mapping::{KeyMapping, deobfuscate_json, is_obfuscated};
 pub use metadata::{SaveMetadata, StorageSlot, read_metadata, verify_sha256};
 pub use model::SaveRoot;
 pub use parser::{NmsSaveParser, SaveParser};
-pub use profile_identity::{NativeSaveEvidence, NativeSaveIdentityStatus};
+pub use profile_identity::{KnownNativeSaveIdentity, NativeSaveEvidence, NativeSaveIdentityStatus};
 pub use validated::{ValidatedSave, parse_validated_save, parse_validated_save_file};
 
 /// Deserialize already-deobfuscated UTF-8 JSON into the legacy [`SaveRoot`] model.

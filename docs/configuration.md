@@ -67,7 +67,7 @@ enabled = true
 
 Changes take effect at the next application start. Set `watch.enabled = false` to keep the startup atlas without ingesting later saves. Set `cache.enabled = false`, or pass `--no-cache`, to bypass cache reads and writes. Disabling one feature does not disable the other.
 
-Unregistered exact paths retain the existing per-path cache behavior. Registered selections use `~/.nms-copilot/profiles-cache/<Replica ID>/galaxy.rkyv`, avoiding collisions between identical account-folder and file-stem names. An explicit cache override and `--no-cache` still take precedence:
+Unregistered exact paths retain the existing per-path cache behavior. Registered selections use `~/.nms-copilot/profiles-cache/<Replica ID>/<save filename>/galaxy.rkyv`, so separate physical files for one replica (such as `save.hg` and `save2.hg`) cannot reuse each other's atlas. If `cache.path` names a custom cache file, registered selections use a `profiles-cache/<Replica ID>/<save filename>/galaxy.rkyv` directory beside that file. `--no-cache` disables reads and writes for both layouts:
 
 ```toml
 [cache]

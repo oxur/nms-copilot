@@ -62,6 +62,8 @@ use crate::session::SessionState;
 /// and the session state changes between prompts.
 #[derive(Debug, Clone)]
 pub struct PromptState {
+    /// Current friendly save label when the application has one.
+    pub active_save_label: Option<String>,
     /// Selected session galaxy name copied for display.
     pub galaxy_name: String,
     /// Optional biome's display spelling copied from its `Debug` form.
@@ -74,6 +76,7 @@ impl PromptState {
     /// Build a prompt state snapshot from the current session.
     pub fn from_session(session: &SessionState) -> Self {
         Self {
+            active_save_label: None,
             galaxy_name: session.galaxy.name.to_string(),
             biome_filter: session.biome_filter.map(|b| format!("{b:?}")),
             planet_count: session.planet_count,
@@ -101,7 +104,11 @@ impl CopilotPrompt {
     }
 
     fn render_left(&self) -> String {
-        let mut parts = vec![self.state.galaxy_name.clone()];
+        let mut parts = Vec::new();
+        if let Some(label) = &self.state.active_save_label {
+            parts.push(label.clone());
+        }
+        parts.push(self.state.galaxy_name.clone());
 
         if let Some(ref biome) = self.state.biome_filter {
             parts.push(biome.clone());
@@ -149,6 +156,7 @@ mod tests {
     #[test]
     fn test_prompt_basic() {
         let state = PromptState {
+            active_save_label: None,
             galaxy_name: "Euclid".into(),
             biome_filter: None,
             planet_count: 644,
@@ -161,6 +169,7 @@ mod tests {
     #[test]
     fn test_prompt_with_biome_filter() {
         let state = PromptState {
+            active_save_label: None,
             galaxy_name: "Euclid".into(),
             biome_filter: Some("Lush".into()),
             planet_count: 42,
@@ -173,6 +182,7 @@ mod tests {
     #[test]
     fn test_prompt_different_galaxy() {
         let state = PromptState {
+            active_save_label: None,
             galaxy_name: "Hilbert Dimension".into(),
             biome_filter: None,
             planet_count: 100,
@@ -185,6 +195,7 @@ mod tests {
     #[test]
     fn test_prompt_indicator_is_space() {
         let state = PromptState {
+            active_save_label: None,
             galaxy_name: "Euclid".into(),
             biome_filter: None,
             planet_count: 0,
@@ -201,6 +212,7 @@ mod tests {
     #[test]
     fn test_prompt_update() {
         let state1 = PromptState {
+            active_save_label: None,
             galaxy_name: "Euclid".into(),
             biome_filter: None,
             planet_count: 100,
@@ -209,6 +221,7 @@ mod tests {
         assert!(prompt.render_prompt_left().contains("100 planets"));
 
         let state2 = PromptState {
+            active_save_label: None,
             galaxy_name: "Euclid".into(),
             biome_filter: Some("Toxic".into()),
             planet_count: 200,

@@ -694,6 +694,10 @@ fn revalidate(
     Ok(ResolvedSelection {
         path: PathBuf::from(&physical.path),
         display_label: label,
+        active_context: physical
+            .metadata
+            .as_ref()
+            .map(|metadata| super::sanitize_display_text(&metadata.active_context)),
         origin,
         replica_id: Some(candidate.replica.id),
         slot: Some(candidate.replica.slot),
@@ -757,6 +761,10 @@ fn host_candidates() -> Result<Vec<ResolvedSelection>, ProfileError> {
                 ResolvedSelection {
                     path: PathBuf::from(&physical.path),
                     display_label: label,
+                    active_context: physical
+                        .metadata
+                        .as_ref()
+                        .map(|metadata| super::sanitize_display_text(&metadata.active_context)),
                     origin: SelectionOrigin::SoleCandidate,
                     replica_id: None,
                     slot: Some(row.slot),

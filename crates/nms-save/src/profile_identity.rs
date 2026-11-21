@@ -22,6 +22,22 @@ pub enum NativeSaveIdentityStatus {
     Known,
 }
 
+/// Opaque normalized key for guarding one registered watcher generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownNativeSaveIdentity(std::num::NonZeroU64);
+
+impl KnownNativeSaveIdentity {
+    /// Construct a watcher pin from a previously validated nonzero key.
+    pub const fn new(value: std::num::NonZeroU64) -> Self {
+        Self(value)
+    }
+
+    /// Compare against identity evidence from the watcher's checked parse.
+    pub fn matches(&self, evidence: &NativeSaveEvidence) -> bool {
+        evidence.key.as_ref().is_some_and(|key| key.value == self.0)
+    }
+}
+
 /// Native identity evidence extracted from the same checked JSON value as the
 /// typed save.
 #[derive(Clone, PartialEq, Eq)]
@@ -133,6 +149,19 @@ impl NativeSaveEvidence {
     /// Return the classification without exposing a native value.
     pub const fn status(&self) -> NativeSaveIdentityStatus {
         self.status
+    }
+
+    /// Compare normalized identity evidence without exposing the native key.
+    ///
+    /// Accepted decimal and hexadecimal representations of the same nonzero
+    /// value compare equal. Non-identifying classifications compare only by
+    /// classification and therefore do not establish replica identity.
+    pub fn same_identity(&self, other: &Self) -> bool {
+        match (&self.key, &other.key) {
+            (Some(left), Some(right)) => left.value == right.value,
+            (None, None) => self.status == other.status,
+            _ => false,
+        }
     }
 
     pub(crate) fn key(&self) -> Option<&NativeSaveKey> {

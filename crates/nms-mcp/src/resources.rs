@@ -94,6 +94,7 @@ use fabryk_mcp::model::{Annotated, ErrorData, RawResource, Resource, ResourceCon
 use fabryk_mcp::{ResourceFuture, ResourceRegistry};
 use tokio::sync::RwLock;
 
+use crate::ActiveModel;
 use nms_graph::GalaxyModel;
 
 use super::tools::{build_bases_json, build_galaxy_stats_json, build_where_am_i_json};
@@ -141,12 +142,19 @@ pub const BASES_URI: &str = "nms://bases";
 /// unavailable. An unrecognized URI returns `None` before a future is made.
 ///
 pub struct NmsResources {
-    model: Arc<RwLock<GalaxyModel>>,
+    model: ActiveModel,
 }
 
 impl NmsResources {
     /// Store the shared model without taking a snapshot or starting a service.
     pub fn new(model: Arc<RwLock<GalaxyModel>>) -> Self {
+        Self {
+            model: ActiveModel::new(model),
+        }
+    }
+
+    /// Create resources that capture the currently routed model per read.
+    pub fn with_active_model(model: ActiveModel) -> Self {
         Self { model }
     }
 }
@@ -182,7 +190,7 @@ impl ResourceRegistry for NmsResources {
     /// URI, `application/json`, and no metadata. Missing player position is a
     /// typed invalid-params error.
     fn read(&self, uri: &str) -> Option<ResourceFuture> {
-        let model = Arc::clone(&self.model);
+        let model = self.model.current();
         let uri_owned = uri.to_string();
 
         match uri {

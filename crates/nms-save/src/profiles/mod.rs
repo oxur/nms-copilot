@@ -427,6 +427,8 @@ pub struct ResolvedSelection {
     pub path: PathBuf,
     /// Safe friendly label for diagnostics and startup status.
     pub display_label: String,
+    /// Checked in-game active-context token when available.
+    pub active_context: Option<String>,
     /// How the selection was obtained.
     pub origin: SelectionOrigin,
     /// Stable physical replica identity when registered.
@@ -448,6 +450,15 @@ pub struct SelectionObservation {
 }
 
 impl ResolvedSelection {
+    /// Return normalized native identity evidence when the checked physical
+    /// observation supplied a known nonzero key.
+    pub fn known_native_identity(&self) -> Option<crate::KnownNativeSaveIdentity> {
+        self.observation
+            .as_ref()?
+            .native_value
+            .map(crate::KnownNativeSaveIdentity::new)
+    }
+
     /// Build explicit exact-path metadata without changing or validating the path.
     pub fn exact_path(path: PathBuf, origin: SelectionOrigin) -> Self {
         let observation = std::fs::metadata(&path)
@@ -465,6 +476,7 @@ impl ResolvedSelection {
                     .and_then(|value| value.to_str())
                     .unwrap_or("save"),
             ),
+            active_context: None,
             path,
             origin,
             replica_id: None,

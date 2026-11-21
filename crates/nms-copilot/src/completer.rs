@@ -117,7 +117,7 @@ impl CopilotCompleter {
 
 const COMMANDS: &[&str] = &[
     "convert", "exit", "find", "galaxy", "help", "info", "last", "list", "map", "quit", "reset",
-    "route", "set", "show", "stats", "status",
+    "route", "saves", "set", "show", "stats", "status", "use",
 ];
 
 const SHOW_SUBCOMMANDS: &[&str] = &["system", "base"];

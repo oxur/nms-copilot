@@ -114,6 +114,7 @@ use fabryk_mcp::{ToolRegistry, ToolResult, empty_input_schema};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
+use crate::ActiveModel;
 use nms_core::address::GalacticAddress;
 use nms_core::biome::Biome;
 use nms_core::galaxy::Galaxy;
@@ -155,13 +156,20 @@ use nms_query::stats::{StatsQuery, execute_stats};
 /// [execute_route].
 ///
 pub struct NmsTools {
-    model: Arc<RwLock<GalaxyModel>>,
+    model: ActiveModel,
 }
 
 impl NmsTools {
     /// Create a registry over the shared model without taking a snapshot.
     ///
     pub fn new(model: Arc<RwLock<GalaxyModel>>) -> Self {
+        Self {
+            model: ActiveModel::new(model),
+        }
+    }
+
+    /// Create tools that capture the currently routed model for each call.
+    pub fn with_active_model(model: ActiveModel) -> Self {
         Self { model }
     }
 }
@@ -186,7 +194,7 @@ impl ToolRegistry for NmsTools {
     /// Query handlers read the current model when polled. Successful results
     /// contain one JSON text item; handler errors are typed invalid-params data.
     fn call(&self, name: &str, args: Value) -> Option<ToolResult> {
-        let model = Arc::clone(&self.model);
+        let model = self.model.current();
         match name {
             "search_planets" => Some(Box::pin(handle_search_planets(model, args))),
             "plan_route" => Some(Box::pin(handle_plan_route(model, args))),

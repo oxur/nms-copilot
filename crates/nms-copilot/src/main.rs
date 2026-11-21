@@ -10,6 +10,8 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(feature = "http")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -34,6 +36,7 @@ use nms_copilot::session::SessionState;
 use nms_copilot::watch::drain_applied_notifications;
 use nms_copilot::{commands, dispatch, paths};
 use nms_graph::GalaxyModel;
+use nms_save::profiles::{RegistryStore, ResolvedSelection, SelectionRequest};
 use nms_watch::WatchConfig;
 
 #[cfg(feature = "http")]
@@ -168,12 +171,7 @@ fn main() {
     };
     let save_path = Some(selection.path.clone());
     let no_cache = cli.no_cache || !config.cache_enabled();
-    let cache_path = match selection.replica_id {
-        Some(replica_id) if config.cache.path.is_none() => {
-            paths::cache_path_for_replica(&replica_id.to_string())
-        }
-        _ => config.cache_path_for(save_path.as_deref()),
-    };
+    let cache_path = effective_cache_path(&config, &selection);
 
     let (model, was_cached, _save_version) =
         match load_model(save_path.clone(), &cache_path, no_cache) {
@@ -202,7 +200,7 @@ fn main() {
         );
         let coordinator = watch_config.and_then(|watch| {
             let live_cache = (!no_cache).then(|| cache_path.clone());
-            match LiveSaveCoordinator::start(Arc::clone(&model), watch, live_cache) {
+            match start_coordinator(Arc::clone(&model), watch, live_cache, &selection) {
                 Ok(coordinator) => Some(coordinator),
                 Err(error) => {
                     eprintln!("Warning: live save coordinator unavailable: {error}");
@@ -224,11 +222,14 @@ fn main() {
     if let Err(error) = run_repl(
         model,
         config,
-        was_cached,
-        watch_config,
-        cache_path,
-        no_cache,
-        mcp_addr,
+        selection,
+        ReplStartOptions {
+            was_cached,
+            watch_config,
+            cache_path,
+            no_cache,
+            mcp_addr,
+        },
     ) {
         eprintln!("MCP server failed: {error}");
         std::process::exit(1);
@@ -239,12 +240,16 @@ fn main() {
 fn run_repl(
     model: GalaxyModel,
     config: Config,
-    was_cached: bool,
-    watch_config: Option<WatchConfig>,
-    cache_path: PathBuf,
-    no_cache: bool,
-    mcp_addr: Option<SocketAddr>,
+    selection: ResolvedSelection,
+    options: ReplStartOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let ReplStartOptions {
+        was_cached,
+        watch_config,
+        cache_path,
+        no_cache,
+        mcp_addr,
+    } = options;
     #[cfg(not(feature = "http"))]
     let _ = mcp_addr;
 
@@ -264,12 +269,13 @@ fn run_repl(
 
     // Wrap model in Arc<RwLock> for sharing with MCP server
     let model = Arc::new(RwLock::new(model));
+    let active_model = mcp::ActiveModel::new(Arc::clone(&model));
 
     // One coordinator owns watching, full-state apply and serialized cache
     // persistence. REPL and MCP receive read-only observer subscriptions.
-    let coordinator = watch_config.and_then(|watch| {
+    let coordinator = watch_config.as_ref().and_then(|watch| {
         let live_cache = (!no_cache).then(|| cache_path.clone());
-        match LiveSaveCoordinator::start(Arc::clone(&model), watch, live_cache) {
+        match start_coordinator(Arc::clone(&model), watch.clone(), live_cache, &selection) {
             Ok(coordinator) => Some(coordinator),
             Err(error) => {
                 eprintln!("Warning: live save coordinator unavailable: {error}");
@@ -279,7 +285,14 @@ fn run_repl(
     });
     let repl_updates = coordinator.as_ref().map(LiveSaveCoordinator::subscribe);
     #[cfg(feature = "http")]
-    let mcp_updates = coordinator.as_ref().map(LiveSaveCoordinator::subscribe);
+    let (mut mcp_update_owner, mcp_updates) = {
+        let (mut owner, receiver) = McpUpdateOwner::new();
+        if let Some(active) = coordinator.as_ref() {
+            let prepared = owner.prepare(active.subscribe(), 0)?;
+            owner.install(prepared);
+        }
+        (owner, receiver)
+    };
     if coordinator.is_some() {
         println!("Watching save file for live updates.\n");
     } else {
@@ -289,8 +302,11 @@ fn run_repl(
     #[cfg(feature = "http")]
     let mcp_server = {
         let address = mcp_addr.expect("HTTP-enabled REPL has a bind address");
-        let server =
-            mcp::spawn_mcp_background_with_updates(Arc::clone(&model), address, mcp_updates)?;
+        let server = mcp::spawn_mcp_background_with_routed_updates(
+            active_model.clone(),
+            address,
+            Some(mcp_updates),
+        )?;
         let address = server.local_addr();
         let base = format!("http://{address}");
         eprintln!("MCP server listening on {base}");
@@ -302,39 +318,122 @@ fn run_repl(
 
     let completions = build_model_completions(&model.blocking_read());
     let completer = Box::new(CopilotCompleter::new(completions));
-    let mut editor = build_editor(completer);
+    let editor = build_editor(completer);
     let mut session = SessionState::from_model(&model.blocking_read());
     session.sync_from_model(&model.blocking_read());
     if let Some(warp_range) = config.defaults.warp_range {
         session.set_warp_range(warp_range);
     }
-    let mut prompt = CopilotPrompt::new(PromptState::from_session(&session));
+    let mut generation = ReplGeneration {
+        model,
+        active_model,
+        selection,
+        coordinator,
+        updates: repl_updates,
+        session,
+        editor,
+    };
+    let mut prompt = CopilotPrompt::new(prompt_state(&generation.session, &generation.selection));
 
     loop {
-        if let Some(ref receiver) = repl_updates {
+        if let Some(ref receiver) = generation.updates {
             for note in drain_applied_notifications(receiver) {
                 println!("{note}");
             }
         }
 
-        sync_session_before_prompt(&model, &mut session);
-        prompt.update(PromptState::from_session(&session));
-        match editor.read_line(&prompt) {
+        sync_session_before_prompt(&generation.model, &mut generation.session);
+        prompt.update(prompt_state(&generation.session, &generation.selection));
+        match generation.editor.read_line(&prompt) {
             Ok(Signal::Success(line)) => match commands::parse_line(&line) {
                 Ok(Some(action)) => {
                     if matches!(action, commands::Action::Exit | commands::Action::Quit) {
                         break;
                     }
                     if matches!(action, commands::Action::Map) {
-                        let snapshot = capture_map_snapshot(&model, &mut session);
+                        let snapshot =
+                            capture_map_snapshot(&generation.model, &mut generation.session);
                         if let Err(e) = map::run_map_snapshot(snapshot) {
                             eprintln!("Map error: {e}");
                         }
                         continue;
                     }
+                    if let commands::Action::Saves = action {
+                        print!("{}", format_saves(&generation.selection));
+                        continue;
+                    }
+                    if let commands::Action::Use {
+                        selector,
+                        account,
+                        slot,
+                    } = &action
+                    {
+                        let store = RegistryStore::new(None).map_err(|e| e.to_string());
+                        match store.and_then(|store| {
+                            let resolved =
+                                if selector.is_none() && account.is_none() && slot.is_none() {
+                                    choose_selection(&store).map_err(|e| e.to_string())?
+                                } else {
+                                    store
+                                        .resolve_selection(&SelectionRequest {
+                                            profile: selector.clone(),
+                                            account: account.clone(),
+                                            slot: *slot,
+                                        })
+                                        .map_err(|e| e.to_string())
+                                        .map(Some)?
+                                };
+                            let Some(resolved) = resolved else {
+                                return Ok(None);
+                            };
+                            generation
+                                .prepare_and_switch(
+                                    &store,
+                                    resolved,
+                                    &config,
+                                    no_cache,
+                                    &watch_config,
+                                    #[cfg(feature = "http")]
+                                    &mut mcp_update_owner,
+                                )
+                                .map(Some)
+                        }) {
+                            Ok(Some((_new_selection, message))) => {
+                                println!("{message}");
+                            }
+                            Ok(None) => println!(
+                                "Save selection cancelled; {} remains active.",
+                                generation.selection.display_label
+                            ),
+                            Err(error) => eprintln!("Could not switch saves: {error}"),
+                        }
+                        continue;
+                    }
+                    if matches!(action, commands::Action::Status) {
+                        let reference = generation
+                            .session
+                            .position
+                            .as_ref()
+                            .map(|position| position.label())
+                            .unwrap_or_else(|| "unavailable".into());
+                        let context = generation
+                            .selection
+                            .active_context
+                            .as_deref()
+                            .unwrap_or("unavailable");
+                        println!(
+                            "Active save: {} | in-game context: {} | galaxy/reference: {} / {}\n{}",
+                            generation.selection.display_label,
+                            context,
+                            generation.session.galaxy.name,
+                            reference,
+                            generation.session.format_status()
+                        );
+                        continue;
+                    }
                     let result = {
-                        let mut guard = model.blocking_write();
-                        dispatch_repl_action(&action, &mut guard, &mut session)
+                        let mut guard = generation.model.blocking_write();
+                        dispatch_repl_action(&action, &mut guard, &mut generation.session)
                     };
                     match result {
                         Ok(output) if !output.is_empty() => print!("{output}"),
@@ -359,7 +458,7 @@ fn run_repl(
     if let Err(error) = mcp_server.shutdown() {
         let _ = writeln!(io::stderr().lock(), "Warning: MCP shutdown failed: {error}");
     }
-    drop(coordinator);
+    drop(generation.coordinator);
     println!("Goodbye!");
     Ok(())
 }
@@ -371,6 +470,12 @@ fn dispatch_repl_action(
 ) -> Result<String, String> {
     session.sync_from_model(model);
     dispatch::dispatch(action, model, session)
+}
+
+fn prompt_state(session: &SessionState, selection: &ResolvedSelection) -> PromptState {
+    let mut state = PromptState::from_session(session);
+    state.active_save_label = Some(selection.display_label.clone());
+    state
 }
 
 fn sync_session_before_prompt(model: &RwLock<GalaxyModel>, session: &mut SessionState) {
@@ -554,6 +659,14 @@ fn environment_save_path() -> Result<Option<PathBuf>, Box<dyn std::error::Error>
 fn choose_and_remember(
     store: &nms_save::profiles::RegistryStore,
 ) -> Result<Option<nms_save::profiles::ResolvedSelection>, Box<dyn std::error::Error>> {
+    choose_selection(store)?
+        .map(|choice| store.use_observed_selection(&choice).map_err(Into::into))
+        .transpose()
+}
+
+fn choose_selection(
+    store: &nms_save::profiles::RegistryStore,
+) -> Result<Option<nms_save::profiles::ResolvedSelection>, Box<dyn std::error::Error>> {
     let choices = store.available_selections()?;
     if choices.is_empty() {
         return Err(
@@ -610,9 +723,7 @@ fn choose_and_remember(
     let index = selected.ok_or("no save selected")?;
     eprintln!();
     drop(_raw_mode);
-    let choice = &choices[index];
-    let selected = store.use_observed_selection(choice)?;
-    Ok(Some(selected))
+    Ok(Some(choices[index].clone()))
 }
 
 struct RawModeGuard;
@@ -649,6 +760,343 @@ fn configured_watcher(config: &Config, save_path: Option<&Path>) -> Option<Watch
         save_path: save_path?.to_path_buf(),
         debounce: config.watch_debounce(),
     })
+}
+
+fn effective_cache_path(config: &Config, selection: &ResolvedSelection) -> PathBuf {
+    if let Some(replica_id) = selection.replica_id {
+        if let Some(configured) = config.cache.path.as_ref() {
+            return configured
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("profiles-cache")
+                .join(replica_id.to_string())
+                .join(save_cache_namespace(&selection.path))
+                .join("galaxy.rkyv");
+        }
+        return paths::cache_path_for_replica(
+            &replica_id.to_string(),
+            save_cache_namespace(&selection.path),
+        );
+    }
+    config.cache_path_for(Some(&selection.path))
+}
+
+fn save_cache_namespace(save_path: &Path) -> &std::ffi::OsStr {
+    save_path
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("save"))
+}
+
+fn start_coordinator(
+    model: Arc<RwLock<GalaxyModel>>,
+    watch: WatchConfig,
+    cache: Option<PathBuf>,
+    selection: &ResolvedSelection,
+) -> Result<LiveSaveCoordinator, nms_copilot::coordinator::CoordinatorStartError> {
+    LiveSaveCoordinator::start_registered(model, watch, cache, selection.known_native_identity())
+}
+
+fn observed_file_hint(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>)> {
+    let metadata = std::fs::metadata(path)?;
+    Ok((metadata.len(), metadata.modified().ok()))
+}
+
+struct ReplStartOptions {
+    was_cached: bool,
+    watch_config: Option<WatchConfig>,
+    cache_path: PathBuf,
+    no_cache: bool,
+    mcp_addr: Option<SocketAddr>,
+}
+
+struct ReplGeneration {
+    model: Arc<RwLock<GalaxyModel>>,
+    active_model: mcp::ActiveModel,
+    selection: ResolvedSelection,
+    coordinator: Option<LiveSaveCoordinator>,
+    updates: Option<std::sync::mpsc::Receiver<nms_mcp::AppliedSaveUpdate>>,
+    session: SessionState,
+    editor: Reedline,
+}
+
+impl ReplGeneration {
+    fn prepare_and_switch(
+        &mut self,
+        store: &RegistryStore,
+        resolved: ResolvedSelection,
+        config: &Config,
+        no_cache: bool,
+        watch_template: &Option<WatchConfig>,
+        #[cfg(feature = "http")] mcp_update_owner: &mut McpUpdateOwner,
+    ) -> Result<(ResolvedSelection, String), String> {
+        let before = observed_file_hint(&resolved.path)
+            .map_err(|e| format!("could not inspect selected save: {e}"))?;
+        let cache_path = effective_cache_path(config, &resolved);
+        // Candidate construction is deliberately cold: load_or_rebuild otherwise
+        // writes a cache before the selection transaction can commit.
+        let (candidate, _, _) = load_model(Some(resolved.path.clone()), &cache_path, true)
+            .map_err(|e| format!("could not parse selected save: {e}"))?;
+        if observed_file_hint(&resolved.path)
+            .map_err(|e| format!("could not recheck selected save: {e}"))?
+            != before
+        {
+            return Err("selected save changed while preparing it; retry `use`".into());
+        }
+
+        let candidate_model = Arc::new(RwLock::new(candidate));
+        let mut candidate_session = SessionState::from_model(&candidate_model.blocking_read());
+        if let Some(warp_range) = config.defaults.warp_range {
+            candidate_session.set_warp_range(warp_range);
+        }
+        let completer = Box::new(CopilotCompleter::new(build_model_completions(
+            &candidate_model.blocking_read(),
+        )));
+        let candidate_watch = watch_template.as_ref().map(|watch| WatchConfig {
+            save_path: resolved.path.clone(),
+            debounce: watch.debounce,
+        });
+        let candidate_coordinator = candidate_watch.and_then(|watch| {
+            let live_cache = (!no_cache).then(|| cache_path.clone());
+            match LiveSaveCoordinator::start_registered_paused(
+                Arc::clone(&candidate_model),
+                watch,
+                live_cache,
+                resolved.known_native_identity(),
+            ) {
+                Ok(coordinator) => Some(coordinator),
+                Err(error) => {
+                    eprintln!("Could not start watcher for selected save: {error}");
+                    None
+                }
+            }
+        });
+        if watch_template.is_some() && candidate_coordinator.is_none() {
+            return Err(
+                "could not start the selected save watcher; the current save remains active".into(),
+            );
+        }
+        let candidate_updates = candidate_coordinator
+            .as_ref()
+            .map(LiveSaveCoordinator::subscribe);
+        #[cfg(feature = "http")]
+        let candidate_mcp_updates = candidate_coordinator
+            .as_ref()
+            .map(LiveSaveCoordinator::subscribe);
+        #[cfg(feature = "http")]
+        let prepared_mcp_bridge = candidate_mcp_updates
+            .map(|receiver| mcp_update_owner.prepare(receiver, mcp_update_owner.next_generation()))
+            .transpose()
+            .map_err(|e| format!("could not prepare MCP update routing: {e}"))?;
+
+        // This is the only durable mutation. The selected physical observation is
+        // revalidated under the registry lock before it replaces the remembered
+        // choice. No fallible work follows publication.
+        let committed = store
+            .use_observed_selection(&resolved)
+            .map_err(|e| format!("could not remember selected save: {e}"))?;
+        #[cfg(feature = "http")]
+        let retired_mcp_bridge = mcp_update_owner.invalidate();
+        self.active_model.replace(Arc::clone(&candidate_model));
+        self.model = candidate_model;
+        self.session = candidate_session;
+        let old_editor = std::mem::replace(&mut self.editor, Reedline::create());
+        self.editor = old_editor.with_completer(completer);
+        let old_coordinator = std::mem::replace(&mut self.coordinator, candidate_coordinator);
+        self.updates = candidate_updates;
+        drop(old_coordinator);
+        #[cfg(feature = "http")]
+        {
+            if let Some(bridge) = retired_mcp_bridge {
+                let _ = bridge.join();
+            }
+            if let Some(bridge) = prepared_mcp_bridge {
+                mcp_update_owner.install(bridge);
+            }
+        }
+        if let Some(active) = self.coordinator.as_ref() {
+            active.activate();
+        }
+
+        let position = if self.session.position.is_some() {
+            "followed its player position"
+        } else {
+            "has no player position"
+        };
+        let bases = self.model.blocking_read().bases.len();
+        self.selection = committed.clone();
+        Ok((
+            committed.clone(),
+            format!(
+                "Now using {} — {} systems, {} planets, {} bases; {position}. Save-dependent query results and manual position, biome, galaxy, and range overrides were reset; configured range defaults were reapplied.\n",
+                committed.display_label,
+                self.session.system_count,
+                self.session.planet_count,
+                bases,
+            ),
+        ))
+    }
+}
+
+#[cfg(feature = "http")]
+struct McpUpdateOwner {
+    sender: std::sync::mpsc::Sender<nms_mcp::RoutedAppliedSaveUpdate>,
+    generation: Arc<AtomicU64>,
+    forwarder: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "http")]
+struct PreparedMcpBridge {
+    token: u64,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "http")]
+impl McpUpdateOwner {
+    fn new() -> (
+        Self,
+        std::sync::mpsc::Receiver<nms_mcp::RoutedAppliedSaveUpdate>,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        (
+            Self {
+                sender,
+                generation: Arc::new(AtomicU64::new(0)),
+                forwarder: None,
+            },
+            receiver,
+        )
+    }
+
+    fn invalidate(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.forwarder.take()
+    }
+
+    fn next_generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire).wrapping_add(1)
+    }
+
+    fn prepare(
+        &self,
+        receiver: std::sync::mpsc::Receiver<nms_mcp::AppliedSaveUpdate>,
+        token: u64,
+    ) -> std::io::Result<PreparedMcpBridge> {
+        let sender = self.sender.clone();
+        let generation = Arc::clone(&self.generation);
+        let worker = std::thread::Builder::new()
+            .name("nms-mcp-active-updates".into())
+            .spawn(move || {
+                while let Ok(update) = receiver.recv() {
+                    if generation.load(Ordering::Acquire) == token
+                        && sender
+                            .send(nms_mcp::RoutedAppliedSaveUpdate {
+                                generation: token,
+                                update,
+                            })
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            })?;
+        Ok(PreparedMcpBridge {
+            token,
+            worker: Some(worker),
+        })
+    }
+
+    fn install(&mut self, mut bridge: PreparedMcpBridge) {
+        self.generation.store(bridge.token, Ordering::Release);
+        self.forwarder = bridge.worker.take();
+    }
+}
+
+fn format_saves(active: &ResolvedSelection) -> String {
+    let store = match RegistryStore::new(None) {
+        Ok(store) => store,
+        Err(error) => return format!("Save inventory unavailable: {error}"),
+    };
+    let (report, choices) = match (store.list(), store.available_selections()) {
+        (Ok(report), Ok(choices)) => (report, choices),
+        (Err(error), _) | (_, Err(error)) => return format!("Save inventory unavailable: {error}"),
+    };
+    if report.replicas.is_empty() {
+        return if choices.is_empty() {
+            "No readable registered or host saves are available.\n".into()
+        } else {
+            choices
+                .iter()
+                .map(|choice| {
+                    format!(
+                        "{}  {}\n",
+                        if choice.path == active.path { "*" } else { " " },
+                        choice.display_label
+                    )
+                })
+                .collect()
+        };
+    }
+    let mut rows = Vec::new();
+    for replica in &report.replicas {
+        let profile = report
+            .profiles
+            .iter()
+            .find(|row| row.id == replica.effective_profile_id);
+        let label = profile
+            .and_then(|row| row.alias.as_deref())
+            .unwrap_or(&replica.in_game_name);
+        let label = if label.is_empty() {
+            profile
+                .map(|row| row.display_name.as_str())
+                .unwrap_or("Unnamed save")
+        } else {
+            label
+        };
+        let profile_id = profile
+            .map(|row| row.id.to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let account = report
+            .accounts
+            .iter()
+            .find(|row| row.id == replica.account_id)
+            .and_then(|row| row.alias.as_deref().or(Some(row.relative_path.as_str())))
+            .unwrap_or("local account");
+        let state = if replica.retired {
+            "retired"
+        } else {
+            replica.status.as_str()
+        };
+        let is_active = active.replica_id == Some(replica.id);
+        rows.push(format!(
+            "{} {} — {} slot {} [{}; profile {}; replica {}]",
+            if is_active { "*" } else { " " },
+            label,
+            account,
+            replica.slot,
+            state,
+            profile_id,
+            replica.id
+        ));
+    }
+    rows.extend(
+        report
+            .slots
+            .iter()
+            .filter(|slot| slot.replica_id.is_none())
+            .map(|slot| format!("  slot {} [{}]", slot.slot, slot.status)),
+    );
+    for account in report.accounts.iter().filter(|account| {
+        !report
+            .replicas
+            .iter()
+            .any(|replica| replica.account_id == account.id)
+    }) {
+        rows.push(format!(
+            "  {} [empty]",
+            account.alias.as_deref().unwrap_or(&account.relative_path)
+        ));
+    }
+    rows.join("\n") + "\n"
 }
 
 /// Parse MCP transport for headless mode.
