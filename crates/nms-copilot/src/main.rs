@@ -209,7 +209,16 @@ fn main() {
             }
         });
         let updates = coordinator.as_ref().map(LiveSaveCoordinator::subscribe);
-        mcp::run_headless_with_updates(model, transport, updates);
+        let save_scope = RegistryStore::new(None)
+            .map(mcp::SaveScopeContext::new)
+            .unwrap_or_else(|_| mcp::SaveScopeContext::unavailable());
+        mcp::run_headless_with_updates_and_save_scope(
+            model,
+            transport,
+            updates,
+            save_scope,
+            selection.replica_id.map(|id| id.to_string()),
+        );
         drop(coordinator);
         return;
     }
@@ -269,7 +278,12 @@ fn run_repl(
 
     // Wrap model in Arc<RwLock> for sharing with MCP server
     let model = Arc::new(RwLock::new(model));
-    let active_model = mcp::ActiveModel::new(Arc::clone(&model));
+    let active_model = mcp::ActiveModel::new(Arc::clone(&model))
+        .with_replica_id(selection.replica_id.map(|id| id.to_string()));
+    #[cfg(feature = "http")]
+    let save_scope = RegistryStore::new(None)
+        .map(mcp::SaveScopeContext::new)
+        .unwrap_or_else(|_| mcp::SaveScopeContext::unavailable());
 
     // One coordinator owns watching, full-state apply and serialized cache
     // persistence. REPL and MCP receive read-only observer subscriptions.
@@ -302,10 +316,11 @@ fn run_repl(
     #[cfg(feature = "http")]
     let mcp_server = {
         let address = mcp_addr.expect("HTTP-enabled REPL has a bind address");
-        let server = mcp::spawn_mcp_background_with_routed_updates(
+        let server = mcp::spawn_mcp_background_with_routed_updates_and_save_scope(
             active_model.clone(),
             address,
             Some(mcp_updates),
+            save_scope.clone(),
         )?;
         let address = server.local_addr();
         let base = format!("http://{address}");
@@ -896,7 +911,10 @@ impl ReplGeneration {
             .map_err(|e| format!("could not remember selected save: {e}"))?;
         #[cfg(feature = "http")]
         let retired_mcp_bridge = mcp_update_owner.invalidate();
-        self.active_model.replace(Arc::clone(&candidate_model));
+        self.active_model.replace_with_replica_id(
+            Arc::clone(&candidate_model),
+            committed.replica_id.map(|id| id.to_string()),
+        );
         self.model = candidate_model;
         self.session = candidate_session;
         let old_editor = std::mem::replace(&mut self.editor, Reedline::create());

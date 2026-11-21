@@ -115,6 +115,7 @@ use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
 use crate::ActiveModel;
+use crate::save_scope::SaveScopeContext;
 use nms_core::address::GalacticAddress;
 use nms_core::biome::Biome;
 use nms_core::galaxy::Galaxy;
@@ -157,6 +158,7 @@ use nms_query::stats::{StatsQuery, execute_stats};
 ///
 pub struct NmsTools {
     model: ActiveModel,
+    save_scope: Option<SaveScopeContext>,
 }
 
 impl NmsTools {
@@ -165,28 +167,48 @@ impl NmsTools {
     pub fn new(model: Arc<RwLock<GalaxyModel>>) -> Self {
         Self {
             model: ActiveModel::new(model),
+            save_scope: None,
         }
     }
 
     /// Create tools that capture the currently routed model for each call.
     pub fn with_active_model(model: ActiveModel) -> Self {
-        Self { model }
+        Self {
+            model,
+            save_scope: None,
+        }
+    }
+
+    /// Create tools with request-local selection over the shared save registry.
+    pub fn with_active_model_and_save_scope(
+        model: ActiveModel,
+        save_scope: SaveScopeContext,
+    ) -> Self {
+        Self {
+            model,
+            save_scope: Some(save_scope),
+        }
     }
 }
 
 impl ToolRegistry for NmsTools {
     /// List the eight domain tools in their documented order.
     fn tools(&self) -> Vec<Tool> {
-        vec![
-            search_planets_tool(),
-            plan_route_tool(),
-            where_am_i_tool(),
-            whats_nearby_tool(),
-            show_system_tool(),
-            show_base_tool(),
+        let scoped = self.save_scope.is_some();
+        let mut tools = vec![
+            search_planets_tool(scoped),
+            plan_route_tool(scoped),
+            where_am_i_tool(scoped),
+            whats_nearby_tool(scoped),
+            show_system_tool(scoped),
+            show_base_tool(scoped),
             convert_coordinates_tool(),
-            galaxy_stats_tool(),
-        ]
+            galaxy_stats_tool(scoped),
+        ];
+        if scoped {
+            tools.push(list_saves_tool());
+        }
+        tools
     }
 
     /// Return a future for a recognized tool, or `None` for an unknown name.
@@ -194,18 +216,83 @@ impl ToolRegistry for NmsTools {
     /// Query handlers read the current model when polled. Successful results
     /// contain one JSON text item; handler errors are typed invalid-params data.
     fn call(&self, name: &str, args: Value) -> Option<ToolResult> {
-        let model = self.model.current();
-        match name {
-            "search_planets" => Some(Box::pin(handle_search_planets(model, args))),
-            "plan_route" => Some(Box::pin(handle_plan_route(model, args))),
-            "where_am_i" => Some(Box::pin(handle_where_am_i(model, args))),
-            "whats_nearby" => Some(Box::pin(handle_whats_nearby(model, args))),
-            "show_system" => Some(Box::pin(handle_show_system(model, args))),
-            "show_base" => Some(Box::pin(handle_show_base(model, args))),
-            "convert_coordinates" => Some(Box::pin(handle_convert(model, args))),
-            "galaxy_stats" => Some(Box::pin(handle_galaxy_stats(model, args))),
-            _ => None,
+        let (active_model, active_replica) = self.model.capture();
+        if name == "list_saves" {
+            let scope = self.save_scope.clone()?;
+            return Some(Box::pin(async move {
+                let value = scope.list_saves(active_replica).await.map_err(tool_error)?;
+                text_result(value)
+            }));
         }
+        if !matches!(
+            name,
+            "search_planets"
+                | "plan_route"
+                | "where_am_i"
+                | "whats_nearby"
+                | "show_system"
+                | "show_base"
+                | "convert_coordinates"
+                | "galaxy_stats"
+        ) {
+            return None;
+        }
+        if name == "convert_coordinates" && args.get("save").is_some() {
+            return Some(Box::pin(async {
+                Err(tool_error(
+                    "save scope is not supported for convert_coordinates",
+                ))
+            }));
+        }
+        let explicit_scope = match args.get("save") {
+            None => None,
+            Some(Value::String(selector)) if !selector.is_empty() => Some(selector.clone()),
+            Some(Value::String(_)) => {
+                return Some(Box::pin(async {
+                    Err(tool_error("save selector must not be empty"))
+                }));
+            }
+            Some(_) => {
+                return Some(Box::pin(async {
+                    Err(tool_error("save selector must be a string"))
+                }));
+            }
+        };
+        let scope = self.save_scope.clone();
+        let name = name.to_owned();
+        Some(Box::pin(async move {
+            let scoped = if let Some(selector) = explicit_scope {
+                let scope = scope.ok_or_else(|| {
+                    tool_error("save scoping is unavailable in this server configuration")
+                })?;
+                Some(scope.load(selector).await.map_err(tool_error)?)
+            } else {
+                None
+            };
+            let model = scoped
+                .as_ref()
+                .map(|scoped| Arc::clone(&scoped.model))
+                .unwrap_or(active_model);
+            dispatch_tool(&name, model, args).await
+        }))
+    }
+}
+
+async fn dispatch_tool(
+    name: &str,
+    model: Arc<RwLock<GalaxyModel>>,
+    args: Value,
+) -> Result<CallToolResult, ErrorData> {
+    match name {
+        "search_planets" => handle_search_planets(model, args).await,
+        "plan_route" => handle_plan_route(model, args).await,
+        "where_am_i" => handle_where_am_i(model, args).await,
+        "whats_nearby" => handle_whats_nearby(model, args).await,
+        "show_system" => handle_show_system(model, args).await,
+        "show_base" => handle_show_base(model, args).await,
+        "convert_coordinates" => handle_convert(model, args).await,
+        "galaxy_stats" => handle_galaxy_stats(model, args).await,
+        _ => Err(tool_error("unknown tool")),
     }
 }
 
@@ -218,151 +305,192 @@ fn schema(json: Value) -> Arc<serde_json::Map<String, Value>> {
     }
 }
 
-fn search_planets_tool() -> Tool {
-    Tool::new(
-        "search_planets",
-        "Search planets by biome, distance, discoverer, or name.",
-        schema(json!({
-            "type": "object",
-            "properties": {
-                "biome": {
-                    "type": "string",
-                    "description": "Biome type (Lush, Toxic, Scorched, Radioactive, Frozen, Barren, Dead, Weird, Swamp, Lava, etc.)"
-                },
-                "within_ly": {
-                    "type": "number",
-                    "description": "Maximum distance in light-years from reference point"
-                },
-                "nearest": {
-                    "type": "integer",
-                    "description": "Return only the N nearest results"
-                },
-                "discoverer": {
-                    "type": "string",
-                    "description": "Filter by discoverer username (substring match)"
-                },
-                "named_only": {
-                    "type": "boolean",
-                    "description": "Only include named planets"
-                },
-                "from_base": {
-                    "type": "string",
-                    "description": "Measure distance from this base name (default: player position)"
-                },
-                "infested": {
-                    "type": "boolean",
-                    "description": "Only include infested planets"
-                }
-            }
-        })),
-    )
+fn input_schema(value: Value, scoped: bool) -> Arc<serde_json::Map<String, Value>> {
+    let mut value = value;
+    if scoped && let Some(properties) = value.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.insert(
+            "save".to_owned(),
+            json!({
+                "type": "string",
+                "description": "Exact case-sensitive registered save name, alias, Profile ID, or Replica ID. Omit to use the active save."
+            }),
+        );
+    }
+    schema(value)
 }
 
-fn plan_route_tool() -> Tool {
+fn list_saves_tool() -> Tool {
     Tool::new(
-        "plan_route",
-        "Plan an optimal route through target systems.",
-        schema(json!({
-            "type": "object",
-            "properties": {
-                "biome": {
-                    "type": "string",
-                    "description": "Visit all systems with this biome type"
-                },
-                "targets": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Specific system or base names to visit"
-                },
-                "from_base": {
-                    "type": "string",
-                    "description": "Start from this base (default: player position)"
-                },
-                "warp_range": {
-                    "type": "number",
-                    "description": "Maximum warp range per hop in light-years"
-                },
-                "within_ly": {
-                    "type": "number",
-                    "description": "Only include targets within this radius"
-                },
-                "max_targets": {
-                    "type": "integer",
-                    "description": "Maximum number of targets to include"
-                },
-                "algorithm": {
-                    "type": "string",
-                    "enum": ["2opt", "nearest-neighbor"],
-                    "description": "Routing algorithm (default: 2opt)"
-                },
-                "round_trip": {
-                    "type": "boolean",
-                    "description": "Return to starting system after visiting all targets"
-                }
-            }
-        })),
-    )
-}
-
-fn where_am_i_tool() -> Tool {
-    Tool::new(
-        "where_am_i",
-        "Get the player's current location.",
+        "list_saves",
+        "List readable registered and conventional saves without changing the active selection.",
         Arc::new(empty_input_schema()),
     )
 }
 
-fn whats_nearby_tool() -> Tool {
+fn search_planets_tool(scoped: bool) -> Tool {
+    Tool::new(
+        "search_planets",
+        "Search planets by biome, distance, discoverer, or name.",
+        input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "biome": {
+                        "type": "string",
+                        "description": "Biome type (Lush, Toxic, Scorched, Radioactive, Frozen, Barren, Dead, Weird, Swamp, Lava, etc.)"
+                    },
+                    "within_ly": {
+                        "type": "number",
+                        "description": "Maximum distance in light-years from reference point"
+                    },
+                    "nearest": {
+                        "type": "integer",
+                        "description": "Return only the N nearest results"
+                    },
+                    "discoverer": {
+                        "type": "string",
+                        "description": "Filter by discoverer username (substring match)"
+                    },
+                    "named_only": {
+                        "type": "boolean",
+                        "description": "Only include named planets"
+                    },
+                    "from_base": {
+                        "type": "string",
+                        "description": "Measure distance from this base name (default: player position)"
+                    },
+                    "infested": {
+                        "type": "boolean",
+                        "description": "Only include infested planets"
+                    }
+                }
+            }),
+            scoped,
+        ),
+    )
+}
+
+fn plan_route_tool(scoped: bool) -> Tool {
+    Tool::new(
+        "plan_route",
+        "Plan an optimal route through target systems.",
+        input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "biome": {
+                        "type": "string",
+                        "description": "Visit all systems with this biome type"
+                    },
+                    "targets": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Specific system or base names to visit"
+                    },
+                    "from_base": {
+                        "type": "string",
+                        "description": "Start from this base (default: player position)"
+                    },
+                    "warp_range": {
+                        "type": "number",
+                        "description": "Maximum warp range per hop in light-years"
+                    },
+                    "within_ly": {
+                        "type": "number",
+                        "description": "Only include targets within this radius"
+                    },
+                    "max_targets": {
+                        "type": "integer",
+                        "description": "Maximum number of targets to include"
+                    },
+                    "algorithm": {
+                        "type": "string",
+                        "enum": ["2opt", "nearest-neighbor"],
+                        "description": "Routing algorithm (default: 2opt)"
+                    },
+                    "round_trip": {
+                        "type": "boolean",
+                        "description": "Return to starting system after visiting all targets"
+                    }
+                }
+            }),
+            scoped,
+        ),
+    )
+}
+
+fn where_am_i_tool(scoped: bool) -> Tool {
+    Tool::new(
+        "where_am_i",
+        "Get the player's current location.",
+        if scoped {
+            input_schema(json!({"type":"object", "properties":{}}), true)
+        } else {
+            Arc::new(empty_input_schema())
+        },
+    )
+}
+
+fn whats_nearby_tool(scoped: bool) -> Tool {
     Tool::new(
         "whats_nearby",
         "Find systems and planets near the player's current position.",
-        schema(json!({
-            "type": "object",
-            "properties": {
-                "count": {
-                    "type": "integer",
-                    "description": "Number of nearby results to return (default: 10)"
-                },
-                "biome": {
-                    "type": "string",
-                    "description": "Filter by biome type"
+        input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "description": "Number of nearby results to return (default: 10)"
+                    },
+                    "biome": {
+                        "type": "string",
+                        "description": "Filter by biome type"
+                    }
                 }
-            }
-        })),
+            }),
+            scoped,
+        ),
     )
 }
 
-fn show_system_tool() -> Tool {
+fn show_system_tool(scoped: bool) -> Tool {
     Tool::new(
         "show_system",
         "Get detailed information about a star system.",
-        schema(json!({
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "System name or hex address"
-                }
-            },
-            "required": ["name"]
-        })),
+        input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "System name or hex address"
+                    }
+                },
+                "required": ["name"]
+            }),
+            scoped,
+        ),
     )
 }
 
-fn show_base_tool() -> Tool {
+fn show_base_tool(scoped: bool) -> Tool {
     Tool::new(
         "show_base",
         "Get detailed information about a player base.",
-        schema(json!({
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "Base name (case-insensitive)"
-                }
-            },
-            "required": ["name"]
-        })),
+        input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Base name (case-insensitive)"
+                    }
+                },
+                "required": ["name"]
+            }),
+            scoped,
+        ),
     )
 }
 
@@ -390,11 +518,15 @@ fn convert_coordinates_tool() -> Tool {
     )
 }
 
-fn galaxy_stats_tool() -> Tool {
+fn galaxy_stats_tool(scoped: bool) -> Tool {
     Tool::new(
         "galaxy_stats",
         "Get aggregate statistics about the explored galaxy.",
-        Arc::new(empty_input_schema()),
+        if scoped {
+            input_schema(json!({"type":"object", "properties":{}}), true)
+        } else {
+            Arc::new(empty_input_schema())
+        },
     )
 }
 
@@ -923,6 +1055,46 @@ mod tests {
     fn test_tools_schemas_valid() {
         let tools = NmsTools::new(test_model());
         fabryk_mcp::assert_tools_valid(&tools);
+    }
+
+    #[test]
+    fn test_scoped_tools_list_inventory_and_scope_model_queries() {
+        let tools = NmsTools::with_active_model_and_save_scope(
+            ActiveModel::new(test_model()),
+            SaveScopeContext::unavailable(),
+        );
+        let listed = tools.tools();
+        let names: Vec<_> = listed.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(names.last(), Some(&"list_saves"));
+        assert_eq!(listed.len(), 9);
+        fabryk_mcp::assert_tools_valid(&tools);
+    }
+
+    #[tokio::test]
+    async fn test_scoped_tool_errors_are_safe_and_converter_rejects_scope() {
+        let tools = NmsTools::with_active_model_and_save_scope(
+            ActiveModel::new(test_model()),
+            SaveScopeContext::unavailable(),
+        );
+        let result = tools
+            .call("where_am_i", json!({"save":"/private/guessed/path"}))
+            .expect("known tool")
+            .await;
+        assert_eq!(
+            result.unwrap_err(),
+            ErrorData::invalid_params(
+                "save scoping is unavailable in this server configuration",
+                None
+            )
+        );
+        let result = tools
+            .call("convert_coordinates", json!({"save":"fixture"}))
+            .expect("known converter")
+            .await;
+        assert_eq!(
+            result.unwrap_err(),
+            ErrorData::invalid_params("save scope is not supported for convert_coordinates", None)
+        );
     }
 
     #[tokio::test]

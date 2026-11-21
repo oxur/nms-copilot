@@ -67,6 +67,41 @@ To follow location, use `resources/subscribe` for `nms://player/location`. An ac
 
 The application applies live changes and attempts cache persistence before publishing observer notifications. It keeps the previous accepted state after invalid source data. See [live atlas behavior](live-atlas.md) for unknown locations, update boundaries, cache rebuilds, and library ownership.
 
+## Save inventory and per-request reads
+
+Normal Copilot STDIO and HTTP servers expose `list_saves`. It returns a
+versioned, read-only inventory with friendly labels, opaque registered profile
+and replica IDs, account/slot context, availability, and a scope-selection
+instruction. It does not change the active save or remembered preference. A
+conventional save that is not registered can be listed, but must be registered
+before an MCP query can select it.
+
+The seven model-backed tools accept an optional `save` string:
+`search_planets`, `plan_route`, `where_am_i`, `whats_nearby`, `show_system`,
+`show_base`, and `galaxy_stats`. Omit it to query the active REPL/session save.
+Provide an exact case-sensitive alias or in-game name, or the `selector`
+(Replica ID) shown by `list_saves`, to scope just that request. Profile IDs are
+also accepted when they resolve to one replica. Replica IDs distinguish linked
+copies; duplicate names return an ambiguity that can be resolved with the
+listed `selector`. The friendly `label` is for display; use `selector` when
+names are ambiguous. For example:
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_saves","arguments":{}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"where_am_i","arguments":{"save":"<replica_id from list_saves>"}}}
+```
+
+An unavailable, stale, missing, malformed, or ambiguous selector returns an
+invalid-params error. A guessed path is not a selector and never falls back to
+the active save. Call `list_saves` to choose a current registered identity.
+Scoped reads use a temporary checked model and do not write a cache, start a
+watcher, change the REPL selection, or modify save/config/registry files. The
+`convert_coordinates` tool is stateless and has no `save` argument. Resource
+URIs such as `nms://player/location` continue to report the active session save.
+
 ## Smoke Test
 
 Use the built-in smoke command:

@@ -49,7 +49,9 @@
 
 pub mod config;
 pub mod resources;
+pub mod save_scope;
 pub mod tools;
+pub use save_scope::SaveScopeContext;
 
 #[cfg(feature = "http")]
 use std::io::Write;
@@ -84,6 +86,7 @@ pub struct ActiveModel {
 struct ActiveModelState {
     model: std::sync::Arc<RwLock<GalaxyModel>>,
     generation: u64,
+    active_replica_id: Option<String>,
 }
 
 /// Coordinator event tagged with the model generation that applied it.
@@ -159,9 +162,18 @@ impl ActiveModel {
             current: std::sync::Arc::new(std::sync::RwLock::new(ActiveModelState {
                 model,
                 generation: 0,
+                active_replica_id: None,
             })),
             revisions,
         }
+    }
+
+    /// Set the registered identity for the initially loaded generation.
+    pub fn with_replica_id(self, replica_id: Option<String>) -> Self {
+        if let Ok(mut current) = self.current.write() {
+            current.active_replica_id = replica_id;
+        }
+        self
     }
 
     /// Capture the current model generation for one query or resource read.
@@ -173,13 +185,32 @@ impl ActiveModel {
             .clone()
     }
 
+    /// Capture the current model and its registered replica identity together.
+    pub fn capture(&self) -> (std::sync::Arc<RwLock<GalaxyModel>>, Option<String>) {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (current.model.clone(), current.active_replica_id.clone())
+    }
+
     /// Publish a prepared model generation in one short synchronous critical section.
     pub fn replace(&self, model: std::sync::Arc<RwLock<GalaxyModel>>) {
+        self.replace_with_replica_id(model, None);
+    }
+
+    /// Publish a model and its active replica identity as one generation.
+    pub fn replace_with_replica_id(
+        &self,
+        model: std::sync::Arc<RwLock<GalaxyModel>>,
+        replica_id: Option<String>,
+    ) {
         let mut current = self
             .current
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         current.model = model;
+        current.active_replica_id = replica_id;
         current.generation = current.generation.wrapping_add(1);
         let generation = current.generation;
         self.revisions.send_replace(generation);
@@ -520,7 +551,7 @@ pub fn spawn_mcp_background_with_active_model_updates(
     address: SocketAddr,
     updates: Option<Receiver<AppliedSaveUpdate>>,
 ) -> Result<McpBackgroundHandle, McpBackgroundError> {
-    spawn_mcp_background_with_event_updates(model, address, updates, None)
+    spawn_mcp_background_with_event_updates(model, address, updates, None, None)
 }
 
 /// Start HTTP serving with generation-tagged coordinator events.
@@ -530,7 +561,18 @@ pub fn spawn_mcp_background_with_routed_updates(
     address: SocketAddr,
     updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
 ) -> Result<McpBackgroundHandle, McpBackgroundError> {
-    spawn_mcp_background_with_event_updates(model, address, None, updates)
+    spawn_mcp_background_with_event_updates(model, address, None, updates, None)
+}
+
+/// Start HTTP serving with request-local registered save scopes.
+#[cfg(feature = "http")]
+pub fn spawn_mcp_background_with_routed_updates_and_save_scope(
+    model: ActiveModel,
+    address: SocketAddr,
+    updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
+    save_scope: SaveScopeContext,
+) -> Result<McpBackgroundHandle, McpBackgroundError> {
+    spawn_mcp_background_with_event_updates(model, address, None, updates, Some(save_scope))
 }
 
 #[cfg(feature = "http")]
@@ -539,6 +581,7 @@ fn spawn_mcp_background_with_event_updates(
     address: SocketAddr,
     updates: Option<Receiver<AppliedSaveUpdate>>,
     routed_updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
+    save_scope: Option<SaveScopeContext>,
 ) -> Result<McpBackgroundHandle, McpBackgroundError> {
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
@@ -569,9 +612,12 @@ fn spawn_mcp_background_with_event_updates(
                         legacy: updates,
                         routed: routed_updates,
                     },
-                    None,
-                    control,
-                    service,
+                    McpRunOptions {
+                        ready_tx: None,
+                        control,
+                        service_handle: service,
+                        save_scope,
+                    },
                 )
                 .await
                 {
@@ -662,9 +708,12 @@ pub fn spawn_mcp_background_with_watch_config(
                 transport,
                 watcher,
                 McpUpdateReceivers::default(),
-                Some(ready_tx),
-                ServerControl::Unmanaged,
-                service_for_thread,
+                McpRunOptions {
+                    ready_tx: Some(ready_tx),
+                    control: ServerControl::Unmanaged,
+                    service_handle: service_for_thread,
+                    save_scope: None,
+                },
             )
             .await
             {
@@ -738,9 +787,12 @@ pub fn run_headless_with_watch_config(
             transport,
             watcher,
             McpUpdateReceivers::default(),
-            None,
-            ServerControl::Unmanaged,
-            mcp_service,
+            McpRunOptions {
+                ready_tx: None,
+                control: ServerControl::Unmanaged,
+                service_handle: mcp_service,
+                save_scope: None,
+            },
         )
         .await
         {
@@ -768,6 +820,33 @@ pub fn run_headless_with_updates(
     transport: Transport,
     updates: Option<Receiver<AppliedSaveUpdate>>,
 ) {
+    run_headless_with_updates_inner(model, transport, updates, None, None);
+}
+
+/// Run headless MCP with shared inventory scope and the loaded active replica.
+pub fn run_headless_with_updates_and_save_scope(
+    model: Arc<RwLock<GalaxyModel>>,
+    transport: Transport,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+    save_scope: SaveScopeContext,
+    active_replica_id: Option<String>,
+) {
+    run_headless_with_updates_inner(
+        model,
+        transport,
+        updates,
+        Some(save_scope),
+        active_replica_id,
+    );
+}
+
+fn run_headless_with_updates_inner(
+    model: Arc<RwLock<GalaxyModel>>,
+    transport: Transport,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+    save_scope: Option<SaveScopeContext>,
+    active_replica_id: Option<String>,
+) {
     let service = ServiceHandle::new("mcp");
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -778,16 +857,19 @@ pub fn run_headless_with_updates(
     };
     runtime.block_on(async {
         if let Err(error) = run_mcp_server(
-            ActiveModel::new(model),
+            ActiveModel::new(model).with_replica_id(active_replica_id),
             transport,
             None,
             McpUpdateReceivers {
                 legacy: updates,
                 routed: None,
             },
-            None,
-            ServerControl::Unmanaged,
-            service,
+            McpRunOptions {
+                ready_tx: None,
+                control: ServerControl::Unmanaged,
+                service_handle: service,
+                save_scope,
+            },
         )
         .await
         {
@@ -829,22 +911,37 @@ fn start_watcher(watch_config: Option<nms_watch::WatchConfig>) -> Option<nms_wat
 /// When `ready_tx` is provided (REPL mode), the sender is signalled once
 /// the HTTP listener is bound so the caller can unblock. The `service_handle`
 /// tracks startup state via fabryk-core's service lifecycle.
+struct McpRunOptions {
+    ready_tx: Option<std::sync::mpsc::SyncSender<Result<(), String>>>,
+    control: ServerControl,
+    service_handle: ServiceHandle,
+    save_scope: Option<SaveScopeContext>,
+}
+
 async fn run_mcp_server(
     model: ActiveModel,
     transport: Transport,
     mut watcher: Option<nms_watch::WatchHandle>,
     updates: McpUpdateReceivers,
-    ready_tx: Option<std::sync::mpsc::SyncSender<Result<(), String>>>,
-    control: ServerControl,
-    service_handle: ServiceHandle,
+    options: McpRunOptions,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let McpRunOptions {
+        ready_tx,
+        control,
+        service_handle,
+        save_scope,
+    } = options;
     #[cfg(feature = "http")]
     let mut control = control;
     #[cfg(not(feature = "http"))]
     let _ = control;
     service_handle.set_state(ServiceState::Starting);
 
-    let nms_tools = NmsTools::with_active_model(model.clone());
+    let nms_tools = if let Some(save_scope) = save_scope {
+        NmsTools::with_active_model_and_save_scope(model.clone(), save_scope)
+    } else {
+        NmsTools::with_active_model(model.clone())
+    };
     let tool_count = nms_tools.tool_count() + 1; // +1 for health
     let health = HealthTools::new("nms-copilot", env!("CARGO_PKG_VERSION"), tool_count);
 

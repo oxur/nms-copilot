@@ -7,6 +7,8 @@
 //! value. The legacy [`crate::parse_save`] path remains available when callers
 //! need its compatibility behavior instead.
 
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use nms_core::{GalacticAddress, PlayerBase, PlayerState};
@@ -227,6 +229,59 @@ pub fn parse_validated_save_file(path: &Path) -> Result<ValidatedSave, SaveError
     let raw = std::fs::read(path)?;
     use crate::parser::{NmsSaveParser, SaveParser};
     NmsSaveParser.parse(&raw)
+}
+
+/// Read and check a save file with explicit raw and decoded byte limits.
+///
+/// The file is read once from an opened handle. Its opened-handle metadata and
+/// the metadata reached again through `path` must retain the same length and
+/// modification time across the read. Native identity evidence and the typed
+/// save are both derived from those exact bytes.
+///
+/// # Errors
+///
+/// Returns [`SaveError::RawLimitExceeded`] or
+/// [`SaveError::DecodedLimitExceeded`] when either configured bound is
+/// exceeded, [`SaveError::SourceChanged`] when the file observation changes
+/// during reading, and the existing checked parser errors for invalid data.
+///
+/// # Panics
+///
+/// Inherits parser panic conditions documented by
+/// [`parse_validated_save_file`].
+pub fn parse_validated_save_file_bounded(
+    path: &Path,
+    limits: crate::InventoryLimits,
+) -> Result<ValidatedSave, SaveError> {
+    let mut file = File::open(path)?;
+    let before = file.metadata()?;
+    if before.len() > limits.max_raw_bytes as u64 {
+        return Err(SaveError::RawLimitExceeded {
+            limit: limits.max_raw_bytes,
+        });
+    }
+
+    let read_limit = u64::try_from(limits.max_raw_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut raw = Vec::new();
+    file.by_ref().take(read_limit).read_to_end(&mut raw)?;
+    if raw.len() > limits.max_raw_bytes {
+        return Err(SaveError::RawLimitExceeded {
+            limit: limits.max_raw_bytes,
+        });
+    }
+
+    let after = file.metadata()?;
+    let path_after = fs::metadata(path)?;
+    if metadata_changed(&before, &after) || metadata_changed(&before, &path_after) {
+        return Err(SaveError::SourceChanged);
+    }
+    parse_validated_save_bytes_bounded(&raw, limits.max_decoded_bytes)
+}
+
+fn metadata_changed(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    before.len() != after.len() || before.modified().ok() != after.modified().ok()
 }
 
 fn validated_from_value(value: Value) -> Result<ValidatedSave, SaveError> {
@@ -470,5 +525,51 @@ fn address_error(error: AddressDecodeError) -> SaveError {
 fn json_error(error: serde_json::Error) -> SaveError {
     SaveError::JsonParseError {
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod bounded_file_tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_validated_save_file_bounded_accepts_within_limits() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("save.json");
+        fs::write(
+            &path,
+            include_bytes!("../../../data/test/save56_minimal.json"),
+        )
+        .unwrap();
+
+        let save = parse_validated_save_file_bounded(&path, crate::InventoryLimits::default())
+            .expect("fixture fits default bounds");
+        assert!(save.root().version > 0);
+    }
+
+    #[test]
+    fn test_parse_validated_save_file_bounded_rejects_raw_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("save.json");
+        fs::write(
+            &path,
+            include_bytes!("../../../data/test/save56_minimal.json"),
+        )
+        .unwrap();
+
+        let error = parse_validated_save_file_bounded(
+            &path,
+            crate::InventoryLimits {
+                max_raw_bytes: 1,
+                max_decoded_bytes: crate::DEFAULT_MAX_DECODED_BYTES,
+            },
+        )
+        .expect_err("fixture exceeds the one-byte raw limit");
+        assert!(matches!(error, SaveError::RawLimitExceeded { limit: 1 }));
+        assert!(
+            !error
+                .to_string()
+                .contains(directory.path().to_str().unwrap())
+        );
     }
 }

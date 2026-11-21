@@ -315,7 +315,7 @@ nms-copilot --headless --save /path/to/save.hg                        # stdio
 nms-copilot --headless --http 127.0.0.1:5099 --save /path/to/save.hg   # HTTP
 ```
 
-Stdio reserves stdout for the MCP protocol. Both modes follow the selected save when watching is enabled. Clients can read current location with `where_am_i` or subscribe to `nms://player/location` updates.
+Stdio reserves stdout for the MCP protocol. Both modes follow the selected save when watching is enabled. Clients can read current location with `where_am_i` or subscribe to `nms://player/location` updates. Both transports also provide read-only `list_saves` inventory and optional exact per-request `save` scope on model-backed tools; see [MCP save scope](docs/mcp-http.md#save-inventory-and-per-request-reads) for selectors, ambiguity handling, and privacy boundaries.
 
 Watch and cache settings live in `~/.nms-copilot/config.toml`:
 

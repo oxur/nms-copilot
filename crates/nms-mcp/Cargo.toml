@@ -17,6 +17,7 @@ nms-core = { workspace = true }
 nms-graph = { workspace = true }
 nms-query = { workspace = true }
 nms-watch = { workspace = true }
+nms-save = { workspace = true }
 fabryk-mcp = { workspace = true }
 tokio = { workspace = true }
 log = { workspace = true }

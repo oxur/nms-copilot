@@ -51,6 +51,17 @@ pub enum SaveError {
         limit: usize,
     },
 
+    /// The physical save exceeds the configured raw input limit.
+    #[error("save file exceeds the configured {limit}-byte input limit")]
+    RawLimitExceeded {
+        /// Maximum raw bytes allowed for this save.
+        limit: usize,
+    },
+
+    /// The path or file metadata changed during the checked read.
+    #[error("save file changed while it was being read")]
+    SourceChanged,
+
     /// Metadata file has an invalid length (not one of the known sizes).
     #[error("invalid metadata file length: {length} bytes")]
     InvalidMetaLength {

@@ -459,6 +459,16 @@ impl ResolvedSelection {
             .map(crate::KnownNativeSaveIdentity::new)
     }
 
+    /// Check whether a path's current basic stat observation matches the
+    /// observation used when this registered selection was resolved.
+    pub fn matches_file_observation(&self, path: &Path, metadata: &std::fs::Metadata) -> bool {
+        self.observation.as_ref().is_some_and(|observation| {
+            observation.path == path
+                && observation.length == metadata.len()
+                && observation.modified == metadata.modified().ok()
+        })
+    }
+
     /// Build explicit exact-path metadata without changing or validating the path.
     pub fn exact_path(path: PathBuf, origin: SelectionOrigin) -> Self {
         let observation = std::fs::metadata(&path)
