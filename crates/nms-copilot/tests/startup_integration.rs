@@ -48,7 +48,7 @@ fn test_missing_save_non_tty_shows_guidance_without_starting_setup() {
         .assert()
         .failure()
         .stdout(predicate::str::contains("NMS Copilot Setup").not())
-        .stderr(predicate::str::contains("No save file was found"))
+        .stderr(predicate::str::contains("Save selection failed"))
         .stderr(predicate::str::contains("--save /path/to/save.hg"));
 }
 

@@ -7,7 +7,7 @@ nms info --save /path/to/save.hg
 nms-copilot --save /path/to/save.hg
 ```
 
-The one-shot CLI resolves saves for each command. The REPL and headless server choose a save at startup and keep following that file.
+The one-shot CLI and Copilot startup use the same profile-aware selector. The REPL and headless server resolve once before loading the model, cache, watcher, or MCP transport.
 
 ## Selecting a save in the CLI
 
@@ -15,23 +15,26 @@ The one-shot CLI resolves saves for each command. The REPL and headless server c
 
 ```bash
 nms saves
-nms info --slot 3
-nms find --slot 5 --biome Lush
+nms info --profile "main - Xbox"
+nms find --account "My Xbox saves" --slot 5 --biome Lush
+nms profiles use "main - Xbox"
 nms list --save /path/to/save.hg bases
 nms show --save /path/to/save.hg base "Home"
 ```
 
 Save selection follows these rules:
 
-1. An explicit `--save` wins, including when `--slot` is also supplied.
-2. `--slot N` selects the newest manual or auto file in that slot from the first name-sorted account. Manual wins an equal-modification-time tie. An empty account or missing slot does not fall through to another account.
-3. Without either option, the CLI selects the most recently modified discovered save across accounts.
+1. An exact `--save` path wins over the historical `--slot` flag. It cannot be combined with `--profile` or `--account`.
+2. `--profile SELECTOR` matches an exact case-sensitive profile alias, in-game name, Profile ID, or Replica ID. A profile with multiple live replicas reports each replica ID and account/slot guidance.
+3. `--account SELECTOR --slot N` matches one exact account alias or Account ID and slot. A bare `--slot N` uses the remembered selection's account; otherwise it succeeds only when one candidate exists across accounts.
+4. `nms profiles use SELECTOR` deliberately remembers a registered profile or replica. `nms profiles use --save PATH` remembers a validated exact physical file.
+5. One-shot selectors and environment overrides do not change the remembered selection. Without an explicit selector, commands reopen the last deliberate choice, then accept a sole candidate. Ambiguity and unavailable remembered saves are errors; `nms` does not select a globally newest save.
 
-`--slot` accepts only 1–15. Put `--save` before a nested target such as `list bases` or `show base`, as in the examples above. These CLI commands do not use the REPL's configured save path or its running model.
+`--slot` accepts only 1–15. Put `--save` before a nested target such as `list bases` or `show base`, as in the examples above. Static commands such as `list galaxies`, `convert`, `saves`, and completions do not load selection state.
 
 ## Selecting a save in the REPL or server
 
-The application checks an explicit `--save`, then configured save paths, then automatic discovery. If no save is found, the interactive REPL offers setup. Headless operation needs a resolvable save and cannot run the questionnaire.
+The application checks explicit selectors, `NMS_SAVE_FILE`, `NMS_SAVE_DIR`, changed legacy TOML settings, the remembered choice, and then a sole candidate. When no deliberate choice exists and several candidates are available, the native REPL offers a chooser; headless and piped startup return an actionable error. Escape or Ctrl-C cancels before model/cache/watcher startup and does not change selection. `--setup` forces the chooser even when a remembered or sole choice exists.
 
 ```bash
 nms-copilot --setup
@@ -45,9 +48,9 @@ Configuration lives in `~/.nms-copilot/config.toml`. For a fixed file:
 file = "/path/to/save.hg"
 ```
 
-Alternatively, set `dir` to one account directory to select its newest save. `NMS_SAVE_FILE` and `NMS_SAVE_DIR` override their corresponding configuration fields. File selection takes precedence over directory selection, so clear a configured `file` if you want to switch to directory discovery. Paths in TOML and environment variables are taken literally; use an absolute path rather than `~`.
+Alternatively, set `dir` to one account directory to choose its newest file within that directory. `NMS_SAVE_FILE` takes precedence over `NMS_SAVE_DIR`; both are one-shot and are not copied into the migration receipt. Paths in TOML and environment variables are taken literally; use an absolute path rather than `~`.
 
-The legacy `save.path` setting is still accepted. Resolution checks `save.file`, legacy `save.path` as a file, `save.dir`, then legacy `save.path` as a directory. An explicit `--save` also takes precedence over `--setup`.
+The legacy `save.path` setting is still accepted. Resolution checks `save.file`, legacy `save.path` as a file, `save.dir`, then legacy `save.path` as a directory, with directory scans limited to that one account folder. A successful deliberate migration records the original path/file/dir values and selection atomically in `profiles.json`; `config.toml` remains byte-for-byte unchanged. Unchanged migrated settings do not override a later `profiles use`; changing a nonempty legacy path applies and records that selection. Removing legacy path keys leaves the remembered choice in effect. An explicit `--save` also takes precedence over `--setup`.
 
 ## Watching and caching
 
@@ -64,7 +67,7 @@ enabled = true
 
 Changes take effect at the next application start. Set `watch.enabled = false` to keep the startup atlas without ingesting later saves. Set `cache.enabled = false`, or pass `--no-cache`, to bypass cache reads and writes. Disabling one feature does not disable the other.
 
-Each save normally has a cache at `~/.nms-copilot/<account-directory>/<save-file-stem>/galaxy.rkyv`. For example, `st_example/save3.hg` maps to `~/.nms-copilot/st_example/save3/galaxy.rkyv`. An explicit override is available:
+Unregistered exact paths retain the existing per-path cache behavior. Registered selections use `~/.nms-copilot/profiles-cache/<Replica ID>/galaxy.rkyv`, avoiding collisions between identical account-folder and file-stem names. An explicit cache override and `--no-cache` still take precedence:
 
 ```toml
 [cache]

@@ -67,6 +67,18 @@ pub fn run(app_dir: Option<PathBuf>, action: ProfilesCommand) -> Result<(), Box<
             store.separate(&replica_id)?;
             println!("Separated replica {replica_id} to its home profile");
         }
+        ProfilesCommand::Use { selector, save } => {
+            let selected = match (selector, save) {
+                (Some(selector), None) => store.use_selection(&selector, None)?,
+                (None, Some(path)) => store.use_selection("", Some(&path))?,
+                _ => return Err("provide exactly one profile selector or --save PATH".into()),
+            };
+            println!(
+                "Using {} ({})",
+                selected.display_label,
+                selected.path.display()
+            );
+        }
     }
     Ok(())
 }

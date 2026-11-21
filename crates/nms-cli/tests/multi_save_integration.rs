@@ -712,6 +712,21 @@ fn test_actual_cli_routes_select_literal_save_rows_for_all_ten_save_backed_comma
             let mut args = command_for(case, is_a, &fixture);
             append_slot_mode(&mut args, mode, &explicit);
             let output = fixture.run(&args);
+            if mode != "explicit" {
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{case}/{mode}: {}",
+                    clean_text(&output.stderr)
+                );
+                assert!(output.stdout.is_empty());
+                let stderr = clean_text(&output.stderr);
+                assert!(
+                    stderr.contains("ambiguous") || stderr.contains("candidates are available"),
+                    "{case}/{mode}: {stderr}"
+                );
+                continue;
+            }
             match case {
                 "info" => {
                     assert_no_stderr(&output);
@@ -807,11 +822,10 @@ fn test_actual_cli_routes_select_literal_save_rows_for_all_ten_save_backed_comma
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn test_actual_cli_flag_positions_explicit_file_and_slot_errors_are_distinguishable() {
-    // The after-command slot-2 child is retained, but default is also B; the
-    // opposed slot-1 child makes ignoring a trailing global flag observable.
+    // Slot 2 is unique in the conventional inventory. Slot 1 crosses accounts
+    // and therefore requires an explicit account or profile.
     for (args, expected_name, units) in [
         (vec!["info", "--slot", "2"], "Save B", "202"),
-        (vec!["info", "--slot", "1"], "Save A", "101"),
         (
             vec!["show", "system", "System A", "--slot", "15"],
             "Save A",
@@ -831,6 +845,13 @@ fn test_actual_cli_flag_positions_explicit_file_and_slot_errors_are_distinguisha
             assert!(selection_matches_info(&text, expected_name, units));
         }
     }
+
+    let fixture = Fixture::new();
+    install_o4_saves(&fixture);
+    let ambiguous = fixture.run(&os_args(&["info", "--slot", "1"]));
+    assert_eq!(ambiguous.status.code(), Some(1));
+    assert!(ambiguous.stdout.is_empty());
+    assert!(clean_text(&ambiguous.stderr).contains("ambiguous"));
 
     let fixture = Fixture::new();
     let explicit = fixture.home.join("explicit-only.json");
@@ -859,7 +880,7 @@ fn test_actual_cli_flag_positions_explicit_file_and_slot_errors_are_distinguisha
     let output = fixture.run(&os_args(&["info", "--slot", "3"]));
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(clean_text(&output.stderr).contains("save slot 3 not found"));
+    assert!(clean_text(&output.stderr).contains("no readable save candidate"));
 
     let fixture = Fixture::new();
     let root = fixture.create_save_root();
@@ -871,9 +892,12 @@ fn test_actual_cli_flag_positions_explicit_file_and_slot_errors_are_distinguisha
         UNIX_EPOCH + Duration::from_secs(4_000_000_001),
     );
     let output = fixture.run(&os_args(&["info", "--slot", "1"]));
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(clean_text(&output.stderr).contains("no save files found"));
+    assert_no_stderr(&output);
+    assert!(selection_matches_info(
+        &clean_text(&output.stdout),
+        "Save B",
+        "202"
+    ));
 
     let fixture = Fixture::new();
     install_o4_saves(&fixture);
@@ -1020,14 +1044,16 @@ fn test_save_listing_errors_distinguish_missing_empty_and_io_and_preserve_static
     let output = fixture.run(&os_args(&["info"]));
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(clean_text(&output.stderr).contains("NMS save directory not found"));
+    assert!(
+        clean_text(&output.stderr).contains("conventional save inventory could not be scanned")
+    );
 
     let fixture = Fixture::new();
     fixture.create_save_root();
     let output = fixture.run(&os_args(&["info"]));
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(clean_text(&output.stderr).contains("no account directories found"));
+    assert!(clean_text(&output.stderr).contains("no readable save candidate"));
 
     let fixture = Fixture::new();
     let root = fixture.create_save_root();
@@ -1035,7 +1061,7 @@ fn test_save_listing_errors_distinguish_missing_empty_and_io_and_preserve_static
     let output = fixture.run(&os_args(&["info"]));
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(clean_text(&output.stderr).contains("no account directories found"));
+    assert!(clean_text(&output.stderr).contains("no readable save candidate"));
 
     let fixture = Fixture::new();
     let root = fixture.save_root();
@@ -1045,10 +1071,7 @@ fn test_save_listing_errors_distinguish_missing_empty_and_io_and_preserve_static
     assert_eq!(output.status.code(), Some(1));
     let stderr = clean_text(&output.stderr);
     assert!(stderr.starts_with("Error:"));
-    assert!(
-        stderr.to_lowercase().contains("not a directory"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("not_a_directory"), "{stderr}");
     assert!(!stderr.contains("No save files found."));
     assert!(output.stdout.is_empty());
 

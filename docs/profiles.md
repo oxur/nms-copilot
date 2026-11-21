@@ -19,6 +19,8 @@ nms profiles [--app-dir DIR] account-alias ACCOUNT_ID LABEL
 nms profiles [--app-dir DIR] account-unalias ACCOUNT_ID
 nms profiles [--app-dir DIR] link REPLICA_ID PROFILE_ID
 nms profiles [--app-dir DIR] separate REPLICA_ID
+nms profiles [--app-dir DIR] use SELECTOR
+nms profiles [--app-dir DIR] use --save PATH
 ```
 
 Without `--app-dir`, the registry lives in `~/.nms-copilot`. `register PATH`
@@ -41,8 +43,9 @@ explicit home/link/separate relations, unresolved/conflict slots, and possible
 copy associations. The JSON view contains no native save key or temporary
 registry-write path.
 
-IDs are lowercase hyphenated UUID-v4 values. Commands require the exact ID kind
-shown by `list`; names and aliases are labels, not command selectors. Aliases
+IDs are lowercase hyphenated UUID-v4 values. Mutation commands that take IDs
+require the exact ID kind shown by `list`; save selection also accepts exact
+case-sensitive names and aliases. Aliases
 are trimmed to 1–120 Unicode scalar values and may not contain control
 characters. Duplicate alias text is allowed. A profile alias replaces its
 display label while `in_game_name` remains available in JSON. Account aliases
@@ -55,6 +58,24 @@ the home profile and suppresses copy suggestions for that replica until it is
 explicitly linked again. Retired replicas cannot be changed. A link never
 transfers aliases, deletes history, or merges all replicas that happen to
 share a name or native key.
+
+`use SELECTOR` deliberately remembers one registered profile or physical
+replica. If a profile has multiple live replicas, choose an exact Replica ID
+shown by `nms profiles list`. `use --save PATH` validates and remembers an exact
+physical file, including a legacy/custom path that is not registered. One-shot
+`nms --profile`, `nms --account/--slot`, Copilot flags, environment overrides,
+and candidate listing never change this choice. Before loading a remembered
+registered replica, startup rescans only its registered account and slot and
+checks current readable native evidence against the recorded identity. If the
+occupant is stale, conflicting, unreadable, retired, or unavailable, the
+command reports recovery steps and never substitutes another replica.
+
+Changed legacy `save.path`, `save.dir`, and `save.file` settings migrate through
+the existing locked JSON transaction. `profiles.json` records the original
+settings and resulting choice; source `config.toml` is not rewritten. An
+unchanged receipt is read-only and cannot override a later deliberate `use`.
+Environment variables are not captured in the receipt. See
+[configuration and save selection](configuration.md) for precedence.
 
 ## Native evidence and identity limits
 
@@ -105,8 +126,7 @@ assumes a supported local filesystem and cannot promise survival of every
 power-loss or hardware failure.
 
 Profile operations read save files through the existing bounded checked
-inventory. They do not write game saves, create a galaxy graph/cache, or modify
-`config.toml`. `nms profiles list`, aliases, linking, and separating operate on
-registry data only; `register` and `refresh` are the operations that scan
-registered saves. Remembered selection and save-selector flags are reserved
-for a later slice.
+inventory. They do not write game saves or modify `config.toml`. `nms profiles
+list`, aliases, linking, and separating operate on registry data only;
+`register` and `refresh` scan registered roots. Save selection performs a
+bounded read of only the selected registered account and slot before use.

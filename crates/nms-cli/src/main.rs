@@ -7,10 +7,9 @@
 //!
 //! Save-backed handlers inspect validated saves or build a model for shared queries; no live
 //! watcher or model-cache writer is used. Reference lists, conversion, and completions need no
-//! save. Main resolves explicit `--save` before `--slot`; a slot uses the first sorted account
-//! and its newest manual or auto file, preferring manual on a tie. Otherwise it selects the
-//! newest discovered save. `saves` reads a bounded metadata inventory without selecting or
-//! changing a save.
+//! save. Save-backed commands share exact profile/account selectors and reopen the last
+//! deliberate choice. Exact `--save` keeps priority over the historical `--slot` flag. `saves`
+//! reads a bounded metadata inventory without selecting or changing a save.
 //!
 //! # Examples
 //!
@@ -47,9 +46,17 @@ mod stats;
     version
 )]
 pub(crate) struct Cli {
-    /// Use a specific save slot (1-15) instead of most recent.
+    /// Select a specific slot (1-15); ambiguous slots require --account.
     #[arg(long, global = true, value_parser = clap::value_parser!(u8).range(1..=15))]
     slot: Option<u8>,
+
+    /// Select an exact registered profile name, alias, profile ID, or replica ID.
+    #[arg(long, global = true, value_name = "SELECTOR")]
+    profile: Option<String>,
+
+    /// Select an exact registered account alias or ID (requires --slot).
+    #[arg(long, global = true, value_name = "SELECTOR")]
+    account: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
@@ -60,14 +67,14 @@ enum Commands {
     /// Display save file summary.
     Info {
         /// Path to a decompressed/deobfuscated save file (JSON).
-        /// If omitted, auto-detects the most recent save.
+        /// If omitted, uses the remembered or sole available save selection.
         #[arg(long)]
         save: Option<PathBuf>,
     },
 
     /// Search planets by biome, distance, name.
     Find {
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
 
@@ -102,7 +109,7 @@ enum Commands {
 
     /// Show detailed information about a system or base.
     Show {
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
 
@@ -112,7 +119,7 @@ enum Commands {
 
     /// Display aggregate galaxy statistics.
     Stats {
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
 
@@ -127,7 +134,7 @@ enum Commands {
 
     /// Plan a route through discovered systems.
     Route {
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
 
@@ -207,7 +214,7 @@ enum Commands {
 
     /// Export filtered planets as JSON or CSV.
     Export {
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
 
@@ -248,7 +255,7 @@ enum Commands {
     Import {
         /// Path to CSV file.
         file: PathBuf,
-        /// Path to save file (auto-detects if omitted).
+        /// Exact save path (otherwise use the remembered or sole available selection).
         #[arg(long)]
         save: Option<PathBuf>,
         /// Source name for imported data (e.g., "NMSCE").
@@ -315,6 +322,14 @@ enum ProfilesCommand {
     },
     /// Restore a replica to its immutable home profile.
     Separate { replica_id: String },
+    /// Deliberately remember a profile, replica, or checked exact save path.
+    Use {
+        /// Exact profile/replica ID, alias, or in-game name.
+        selector: Option<String>,
+        /// Validate and deliberately remember this exact physical save path.
+        #[arg(long, conflicts_with = "selector")]
+        save: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -368,41 +383,88 @@ pub(crate) enum ListTargetCmd {
     TerrainTypes,
 }
 
-/// Resolve a save file path from --save, --slot, or auto-detect.
-fn resolve_save(save: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
+/// Resolve one-shot selectors through the shared checked service.
+fn resolve_save_with_selection(
+    save: Option<PathBuf>,
+    profile: Option<&str>,
+    account: Option<&str>,
+    slot: Option<u8>,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Some(path) = save {
+        if profile.is_some() || account.is_some() {
+            return Err("--save cannot be combined with --profile or --account".into());
+        }
+        // Keep the historical --save-over---slot behavior.
         return Ok(path);
     }
-    Ok(nms_save::locate::find_most_recent_save()?
-        .path()
-        .to_path_buf())
+    if profile.is_some() && (account.is_some() || slot.is_some()) {
+        return Err("--profile cannot be combined with --account or --slot".into());
+    }
+    if account.is_some() && slot.is_none() {
+        return Err("--account requires --slot 1-15".into());
+    }
+    let store = nms_save::profiles::RegistryStore::new(None)?;
+    let request = nms_save::profiles::SelectionRequest {
+        profile: profile.map(str::to_owned),
+        account: account.map(str::to_owned),
+        slot,
+    };
+    if request.profile.is_some() || request.account.is_some() || request.slot.is_some() {
+        return Ok(store.resolve_selection(&request)?.path);
+    }
+
+    if let Ok(path) = std::env::var("NMS_SAVE_FILE") {
+        return Ok(PathBuf::from(path));
+    }
+    if let Ok(directory) = std::env::var("NMS_SAVE_DIR") {
+        let settings = nms_save::profiles::LegacySaveSettings {
+            dir: Some(directory),
+            ..Default::default()
+        };
+        return Ok(
+            nms_save::profiles::selection::resolve_legacy_target(&settings)?
+                .ok_or("NMS_SAVE_DIR did not resolve a save")?,
+        );
+    }
+
+    let config_path = dirs::home_dir()
+        .ok_or("could not resolve home directory for config.toml")?
+        .join(".nms-copilot/config.toml");
+    match std::fs::read_to_string(&config_path) {
+        Ok(content) => {
+            let settings = nms_save::profiles::selection::parse_legacy_save_settings(&content)?;
+            if settings.path.is_some() || settings.dir.is_some() || settings.file.is_some() {
+                return Ok(store
+                    .resolve_legacy_selection(&settings, || {
+                        nms_save::profiles::selection::resolve_legacy_target(&settings)
+                    })?
+                    .ok_or("legacy save selection did not produce a resolved target")?
+                    .path);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "could not read config.toml: {error}; repair it or use --save PATH"
+            )
+            .into());
+        }
+    }
+    let resolved = store.resolve_selection(&request)?;
+    Ok(resolved.path)
 }
 
-/// Resolve a save file path, checking --slot from the global CLI arg.
+/// Compatibility resolver for import/export handlers invoked directly in tests.
+fn resolve_save(save: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    resolve_save_with_selection(save, None, None, None)
+}
+
+/// Compatibility resolver for model-backed list handlers invoked directly.
 fn resolve_save_with_slot(
     save: Option<PathBuf>,
     slot: Option<u8>,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    if let Some(path) = save {
-        return Ok(path);
-    }
-    if let Some(slot_num) = slot {
-        let save_dir = nms_save::locate::nms_save_dir_checked()?;
-        let accounts = nms_save::locate::list_accounts(&save_dir)?;
-        let saves = nms_save::locate::list_saves(accounts[0].path())?;
-        let slots = nms_save::locate::group_into_slots(&saves);
-        let target = slots
-            .iter()
-            .find(|s| s.slot() == slot_num)
-            .ok_or_else(|| format!("save slot {slot_num} not found"))?;
-        let file = target
-            .most_recent()
-            .ok_or_else(|| format!("save slot {slot_num} is empty"))?;
-        return Ok(file.path().to_path_buf());
-    }
-    Ok(nms_save::locate::find_most_recent_save()?
-        .path()
-        .to_path_buf())
+    resolve_save_with_selection(save, None, None, slot)
 }
 
 fn main() {
@@ -416,10 +478,13 @@ fn main() {
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let slot = cli.slot;
+    let profile = cli.profile;
+    let account = cli.account;
 
     match cli.command {
         Commands::Info { save } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             info::run(Some(path))
         }
         Commands::Find {
@@ -432,7 +497,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             discoverer,
             from,
         } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             find::run(find::FindArgs {
                 save: Some(path),
                 biome,
@@ -445,7 +511,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             })
         }
         Commands::Show { save, target } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             let target = match target {
                 ShowTargetCmd::System { name } => show::ShowTarget::System { name },
                 ShowTargetCmd::Base { name } => show::ShowTarget::Base { name },
@@ -457,7 +524,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             biomes,
             discoveries,
         } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             stats::run(Some(path), biomes, discoveries)
         }
         Commands::Route {
@@ -471,7 +539,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             algo,
             round_trip,
         } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             route::run(route::RouteArgs {
                 save: Some(path),
                 biome,
@@ -484,7 +553,23 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 round_trip,
             })
         }
-        Commands::List { save, target } => list::run(target, save, slot),
+        Commands::List { save, target } => {
+            let model_backed = matches!(
+                &target,
+                ListTargetCmd::Bases { .. } | ListTargetCmd::Systems { .. }
+            );
+            if model_backed {
+                let path = resolve_save_with_selection(
+                    save,
+                    profile.as_deref(),
+                    account.as_deref(),
+                    slot,
+                )?;
+                list::run(target, Some(path), slot)
+            } else {
+                list::run(target, save, slot)
+            }
+        }
         Commands::Convert {
             glyphs,
             coords,
@@ -505,7 +590,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             from,
             format,
         } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             export::run(export::ExportArgs {
                 save: Some(path),
                 biome,
@@ -519,7 +605,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             })
         }
         Commands::Import { file, save, source } => {
-            let path = resolve_save_with_slot(save, slot)?;
+            let path =
+                resolve_save_with_selection(save, profile.as_deref(), account.as_deref(), slot)?;
             import::run(file, Some(path), source)
         }
         Commands::Completions { shell } => completions::run(shell),
@@ -539,14 +626,25 @@ mod tests {
     #[test]
     fn test_resolve_save_explicit_path() {
         let path = PathBuf::from("/tmp/save.hg");
-        let result = resolve_save(Some(path.clone())).unwrap();
+        let result = resolve_save_with_selection(Some(path.clone()), None, None, None).unwrap();
         assert_eq!(result, path);
     }
 
     #[test]
     fn test_resolve_save_with_slot_explicit_path_takes_priority() {
         let path = PathBuf::from("/tmp/save.hg");
-        let result = resolve_save_with_slot(Some(path.clone()), Some(2)).unwrap();
+        let result = resolve_save_with_selection(Some(path.clone()), None, None, Some(2)).unwrap();
         assert_eq!(result, path);
+    }
+
+    #[test]
+    fn test_resolve_save_rejects_new_selector_with_exact_path() {
+        let result = resolve_save_with_selection(
+            Some(PathBuf::from("/tmp/save.hg")),
+            Some("main"),
+            None,
+            None,
+        );
+        assert!(result.is_err());
     }
 }

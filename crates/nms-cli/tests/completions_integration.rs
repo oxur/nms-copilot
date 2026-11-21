@@ -23,7 +23,7 @@ const ROOT_COMMANDS: &[&str] = &[
     "profiles",
     "help",
 ];
-const ROOT_FLAGS: &[&str] = &["slot", "help", "version"];
+const ROOT_FLAGS: &[&str] = &["slot", "profile", "account", "help", "version"];
 const EXPORT_FLAGS: &[&str] = &[
     "save",
     "biome",
@@ -35,6 +35,8 @@ const EXPORT_FLAGS: &[&str] = &[
     "from",
     "format",
     "slot",
+    "profile",
+    "account",
     "help",
 ];
 const FIND_FLAGS: &[&str] = &[
@@ -47,6 +49,8 @@ const FIND_FLAGS: &[&str] = &[
     "discoverer",
     "from",
     "slot",
+    "profile",
+    "account",
     "help",
 ];
 const SHOW_COMMANDS: &[&str] = &["system", "base"];

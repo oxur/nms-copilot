@@ -424,3 +424,79 @@ fn test_profiles_native_sidecar_does_not_change_saves_json_v1() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("1234abcd"));
     assert_eq!(report["saves"][0]["manual"]["status"], "metadata_ready");
 }
+
+#[test]
+fn test_profiles_use_and_one_shot_profile_selector_share_the_cli_resolver() {
+    let temporary = TempDir::new().unwrap();
+    let home = temporary.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let app_dir = home.join(".nms-copilot");
+    let root = temporary.path().join("root");
+    let first = root.join("DefaultUser");
+    let second = root.join("st_100");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    write_save(&first, "save.hg", "Remembered A", json!(101));
+    write_save(&second, "save.hg", "Override B", json!(202));
+
+    let registered = Command::new(env!("CARGO_BIN_EXE_nms"))
+        .env("HOME", &home)
+        .args(["profiles", "register"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        registered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&registered.stderr)
+    );
+    let report = json_report(&app_dir);
+    let profiles = report["profiles"].as_array().unwrap();
+    let first_profile = profiles
+        .iter()
+        .find(|profile| profile["display_name"] == "Remembered A")
+        .unwrap();
+    let first_id = first_profile["id"].as_str().unwrap();
+    let second_profile = profiles
+        .iter()
+        .find(|profile| profile["display_name"] == "Override B")
+        .unwrap();
+    let second_id = second_profile["id"].as_str().unwrap();
+
+    let use_first = Command::new(env!("CARGO_BIN_EXE_nms"))
+        .env("HOME", &home)
+        .args(["profiles", "use", "Remembered A"])
+        .output()
+        .unwrap();
+    assert!(
+        use_first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&use_first.stderr)
+    );
+
+    let override_b = Command::new(env!("CARGO_BIN_EXE_nms"))
+        .env("HOME", &home)
+        .args(["info", "--profile", second_id])
+        .output()
+        .unwrap();
+    assert!(
+        override_b.status.success(),
+        "{}",
+        String::from_utf8_lossy(&override_b.stderr)
+    );
+    assert!(String::from_utf8_lossy(&override_b.stdout).contains("Override B"));
+
+    let reopened = Command::new(env!("CARGO_BIN_EXE_nms"))
+        .env("HOME", &home)
+        .arg("info")
+        .output()
+        .unwrap();
+    assert!(
+        reopened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reopened.stderr)
+    );
+    assert!(String::from_utf8_lossy(&reopened.stdout).contains("Remembered A"));
+    assert!(!String::from_utf8_lossy(&reopened.stdout).contains("Override B"));
+    assert_ne!(first_id, second_id);
+}

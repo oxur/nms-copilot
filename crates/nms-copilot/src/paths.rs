@@ -92,6 +92,14 @@ pub fn cache_path_for_save(save_path: &std::path::Path) -> PathBuf {
         .join("galaxy.rkyv")
 }
 
+/// Collision-free cache namespace for one registered physical replica.
+pub fn cache_path_for_replica(replica_id: &str) -> PathBuf {
+    data_dir()
+        .join("profiles-cache")
+        .join(replica_id)
+        .join("galaxy.rkyv")
+}
+
 /// Create the data root directory recursively if needed.
 ///
 /// This does not create the config, history, or cache files. Resolving the

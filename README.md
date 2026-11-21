@@ -103,7 +103,7 @@ nms convert --ga 0x01717D8A4EA2
 
 The examples below use the one-shot CLI (`nms`). In the REPL, omit `nms` for the shared `find`, `show`, `stats`, `route`, `convert`, and `list` commands. The CLI also provides `saves`, `export`, `import`, and `completions`.
 
-Save-backed CLI commands accept `--save /path/to/save.hg` or `--slot N`; otherwise they use the most recently modified discovered save. The REPL works with the save chosen at startup. Use `nms <command> --help` for all options. See [save selection and configuration](docs/configuration.md) for setup and precedence.
+Save-backed CLI commands accept an exact `--save /path/to/save.hg`, `--profile SELECTOR`, or `--account SELECTOR --slot N`. Without a one-shot selector they reopen the last deliberate choice; ambiguous or unavailable choices require explicit recovery. `nms profiles use SELECTOR` remembers a registered profile or replica. The native REPL offers a cancellable chooser when first-run selection is ambiguous. Use `nms <command> --help` for all options. See [save selection and configuration](docs/configuration.md) for precedence and recovery.
 
 ### Search
 
@@ -198,17 +198,18 @@ Add the `source` line to `~/.bashrc` to load it in future sessions. For other sh
 
 `nms saves` reads a bounded, read-only inventory of save names, context, last-recorded platform, file update times, and manual/auto status. Repeat `--root PATH` to inventory account-container directories; without it, the command uses the existing host save root. `--details` shows paths, both physical versions and diagnostics. `--json` emits the schema-versioned report. A malformed newest file stays visibly failed; its older partner's metadata is not substituted. `--slot` behavior for other save-backed commands is unchanged. See [save inventory output and JSON](docs/saves.md).
 
-`nms profiles` registers roots and keeps local account, replica, and profile IDs stable across scans. It lets you add local aliases and explicitly link or separate possible copies; it does not choose a save for other commands or modify game files. See [durable profiles and aliases](docs/profiles.md) for the command grammar and recovery behavior.
+`nms profiles` registers roots and keeps local account, replica, and profile IDs stable across scans. It lets you add local aliases, explicitly link or separate possible copies, and deliberately remember a save choice; it does not modify game files. See [durable profiles and aliases](docs/profiles.md) for the command grammar and recovery behavior.
 
 ```bash
 nms profiles --app-dir ~/.nms-copilot register /path/to/account-container
 nms profiles --app-dir ~/.nms-copilot list --json
 nms profiles --app-dir ~/.nms-copilot refresh
+nms profiles use "main - Xbox"
 ```
 
 ```bash
-nms info --slot 3                   # use save slot 3 instead of most recent
-nms find --slot 5 --biome Lush      # search slot 5's discoveries
+nms info --profile "main - Xbox"    # one-shot exact profile selector
+nms find --account Xbox --slot 5 --biome Lush
 ```
 
 ### Interactive REPL
@@ -346,7 +347,7 @@ From the checkout, try a synthetic save without accessing your game data:
 cargo run -p nms-cli --bin nms -- find --save data/test/save56_multi_system.json --biome Lush
 ```
 
-For your own save, pass `--save /path/to/save.hg`. Without an explicit path, the REPL uses configured or discovered saves and offers interactive setup if none is found. Run `nms-copilot --setup` to open the questionnaire yourself.
+For your own save, pass `--save /path/to/save.hg`. Without a one-shot selector, startup reopens the last deliberate choice, then accepts a sole candidate or offers the native chooser when appropriate. Run `nms-copilot --setup` to force the chooser.
 
 ---
 

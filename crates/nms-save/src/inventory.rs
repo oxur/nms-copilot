@@ -353,7 +353,7 @@ pub(crate) fn scan_inventory_with_accounts(
     (report, account_scans)
 }
 
-fn build_save_row(
+pub(crate) fn build_save_row(
     root_input: &Path,
     root_canonical: &Path,
     account_name: &str,
@@ -398,6 +398,47 @@ fn build_save_row(
         manual,
         auto,
     }
+}
+
+/// Inspect just one registered account/slot for current-selection validation.
+/// The account directory must remain a direct, nonsymlink child of the
+/// already-canonical registered root.
+pub(crate) fn scan_registered_slot(
+    canonical_root: &Path,
+    account_folder: &str,
+    slot_number: u8,
+    limits: InventoryLimits,
+) -> Result<Option<InventorySave>, LocateError> {
+    let account_path = canonical_root.join(account_folder);
+    if fs::canonicalize(&account_path).ok().as_deref() != Some(account_path.as_path())
+        || !account_path.is_dir()
+    {
+        return Ok(None);
+    }
+    let saves = match list_saves(&account_path) {
+        Ok(saves) => saves,
+        Err(LocateError::NoSaveFiles(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let Some(slot) = group_into_slots(&saves)
+        .into_iter()
+        .find(|slot| slot.slot() == slot_number)
+    else {
+        return Ok(None);
+    };
+    let account_name = account_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| LocateError::NoAccountDirs(account_path.clone()))?;
+    Ok(Some(build_save_row(
+        canonical_root,
+        canonical_root,
+        account_name,
+        account_name,
+        &account_path,
+        &slot,
+        limits,
+    )))
 }
 
 fn inspect_file(file: &SaveFile, limits: InventoryLimits) -> PhysicalSave {

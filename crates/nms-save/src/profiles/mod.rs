@@ -3,6 +3,8 @@
 //! The registry records observations without inferring identity from names,
 //! slots, accounts, timestamps, or a native key shared across locations.
 
+pub mod selection;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -157,6 +159,15 @@ pub enum ProfileError {
     /// Serialization failed without replacing the prior registry.
     #[error("could not serialize profile registry")]
     Serialize(#[source] serde_json::Error),
+    /// A selector did not resolve to an available, currently corroborated save.
+    #[error("save selection failed: {0}")]
+    Selection(String),
+    /// No deliberate choice exists and the available domain has multiple candidates.
+    #[error("save selection is ambiguous: {0}")]
+    SelectionAmbiguous(String),
+    /// No deliberate choice exists and no usable candidate was found.
+    #[error("save selection required: {0}")]
+    SelectionRequired(String),
 }
 
 fn io_error(operation: &'static str, source: io::Error) -> ProfileError {
@@ -346,6 +357,35 @@ struct ProfileRegistry {
     replicas: Vec<ReplicaRecord>,
     profiles: Vec<ProfileRecord>,
     slots: Vec<SlotRecord>,
+    #[serde(default)]
+    selection: Option<StoredSelection>,
+    #[serde(default)]
+    legacy_migration: Option<LegacyMigrationReceipt>,
+}
+
+/// Original save path keys from legacy configuration, before environment overlays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct LegacySaveSettings {
+    /// Historical `save.path` value.
+    pub path: Option<String>,
+    /// Scoped `save.dir` value.
+    pub dir: Option<String>,
+    /// Explicit `save.file` value.
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct LegacyMigrationReceipt {
+    settings: LegacySaveSettings,
+    resolved_path: String,
+    selection: StoredSelection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum StoredSelection {
+    Replica { replica_id: ReplicaId },
+    ExactPath { path: String },
 }
 
 impl Default for ProfileRegistry {
@@ -357,6 +397,8 @@ impl Default for ProfileRegistry {
             replicas: Vec::new(),
             profiles: Vec::new(),
             slots: Vec::new(),
+            selection: None,
+            legacy_migration: None,
         }
     }
 }
@@ -365,6 +407,108 @@ impl Default for ProfileRegistry {
 #[derive(Debug, Clone)]
 pub struct RegistryStore {
     app_dir: PathBuf,
+}
+
+/// Inputs for an exact registered account/profile save selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionRequest {
+    /// Exact profile name, alias, profile ID, or replica ID.
+    pub profile: Option<String>,
+    /// Exact account alias or account ID.
+    pub account: Option<String>,
+    /// One-based NMS slot number.
+    pub slot: Option<u8>,
+}
+
+/// A currently resolved physical save and its provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSelection {
+    /// Exact physical file to parse.
+    pub path: PathBuf,
+    /// Safe friendly label for diagnostics and startup status.
+    pub display_label: String,
+    /// How the selection was obtained.
+    pub origin: SelectionOrigin,
+    /// Stable physical replica identity when registered.
+    pub replica_id: Option<ReplicaId>,
+    /// One-based conventional account slot when known.
+    pub slot: Option<u8>,
+    /// Physical observation to compare if a chooser commits this displayed item.
+    pub observation: Option<SelectionObservation>,
+}
+
+/// Minimal physical snapshot attached to a displayed selection candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionObservation {
+    path: PathBuf,
+    length: u64,
+    modified: Option<std::time::SystemTime>,
+    replica_id: Option<ReplicaId>,
+    native_value: Option<NonZeroU64>,
+}
+
+impl ResolvedSelection {
+    /// Build explicit exact-path metadata without changing or validating the path.
+    pub fn exact_path(path: PathBuf, origin: SelectionOrigin) -> Self {
+        let observation = std::fs::metadata(&path)
+            .ok()
+            .map(|metadata| SelectionObservation {
+                path: path.clone(),
+                length: metadata.len(),
+                modified: metadata.modified().ok(),
+                replica_id: None,
+                native_value: None,
+            });
+        Self {
+            display_label: sanitize_display_text(
+                path.file_stem()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("save"),
+            ),
+            path,
+            origin,
+            replica_id: None,
+            slot: None,
+            observation,
+        }
+    }
+}
+
+pub(super) fn sanitize_display_text(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '\u{fffd}'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+/// Provenance for a resolved save choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionOrigin {
+    /// User explicitly identified a registered profile or account/slot.
+    Explicit,
+    /// Reopened the last deliberate selection.
+    Remembered,
+    /// Only one registered candidate was available.
+    SoleCandidate,
+    /// User provided an exact physical path.
+    ExactPath,
+}
+
+impl fmt::Display for SelectionOrigin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Explicit => "explicit selector",
+            Self::Remembered => "remembered selection",
+            Self::SoleCandidate => "sole available candidate",
+            Self::ExactPath => "exact physical path",
+        })
+    }
 }
 
 /// Summary from registration or refresh.
@@ -492,41 +636,46 @@ impl RegistryStore {
     /// Register a canonicalizable account-container directory and scan it.
     /// Repeated canonical or symlink paths retain the original root ID.
     pub fn register(&self, path: &Path) -> Result<RegisterResult, ProfileError> {
-        self.mutate(|registry| {
-            let canonical = canonical_root(path)?;
-            let canonical_text = canonical
-                .to_str()
-                .ok_or(ProfileError::NonUtf8Root)?
-                .to_owned();
-            let existing = registry
-                .roots
-                .iter()
-                .find(|root| root.canonical_path == canonical_text)
-                .map(|root| root.id);
-            let root_id = existing.unwrap_or_else(RootId::new);
-            if existing.is_none() {
-                registry.roots.push(RootRecord {
-                    id: root_id,
-                    canonical_path: canonical_text.clone(),
-                    status: RootAvailability::Unavailable,
-                    diagnostic: None,
-                });
-            }
-            let (report, accounts) =
-                scan_inventory_with_accounts(std::slice::from_ref(&canonical), Default::default());
-            if report.roots.first().is_none_or(|root| {
-                !matches!(
-                    root.status,
-                    InventoryRootStatus::Complete | InventoryRootStatus::Partial
-                )
-            }) {
-                return Err(ProfileError::RootScanFailed);
-            }
-            let outcome = apply_root_scan(registry, root_id, &canonical, &report, &accounts)?;
-            Ok(RegisterResult {
-                root_id,
-                summary: outcome,
-            })
+        self.mutate(|registry| Self::register_in_registry(registry, path))
+    }
+
+    fn register_in_registry(
+        registry: &mut ProfileRegistry,
+        path: &Path,
+    ) -> Result<RegisterResult, ProfileError> {
+        let canonical = canonical_root(path)?;
+        let canonical_text = canonical
+            .to_str()
+            .ok_or(ProfileError::NonUtf8Root)?
+            .to_owned();
+        let existing = registry
+            .roots
+            .iter()
+            .find(|root| root.canonical_path == canonical_text)
+            .map(|root| root.id);
+        let root_id = existing.unwrap_or_else(RootId::new);
+        if existing.is_none() {
+            registry.roots.push(RootRecord {
+                id: root_id,
+                canonical_path: canonical_text.clone(),
+                status: RootAvailability::Unavailable,
+                diagnostic: None,
+            });
+        }
+        let (report, accounts) =
+            scan_inventory_with_accounts(std::slice::from_ref(&canonical), Default::default());
+        if report.roots.first().is_none_or(|root| {
+            !matches!(
+                root.status,
+                InventoryRootStatus::Complete | InventoryRootStatus::Partial
+            )
+        }) {
+            return Err(ProfileError::RootScanFailed);
+        }
+        let outcome = apply_root_scan(registry, root_id, &canonical, &report, &accounts)?;
+        Ok(RegisterResult {
+            root_id,
+            summary: outcome,
         })
     }
 
@@ -563,6 +712,50 @@ impl RegistryStore {
         let registry = load_registry(&self.app_dir)?;
         validate_registry(&registry)?;
         Ok(project_registry(&registry))
+    }
+
+    /// Resolve one-shot selectors without changing the registry.
+    pub fn resolve_selection(
+        &self,
+        request: &SelectionRequest,
+    ) -> Result<ResolvedSelection, ProfileError> {
+        selection::resolve(self, request)
+    }
+
+    /// Deliberately select and remember one profile, replica, or exact path.
+    pub fn use_selection(
+        &self,
+        selector: &str,
+        exact_path: Option<&Path>,
+    ) -> Result<ResolvedSelection, ProfileError> {
+        selection::remember(self, selector, exact_path)
+    }
+
+    /// Commit a chooser item only if its displayed physical observation is unchanged.
+    pub fn use_observed_selection(
+        &self,
+        observed: &ResolvedSelection,
+    ) -> Result<ResolvedSelection, ProfileError> {
+        selection::remember_observed(self, observed)
+    }
+
+    /// Apply a changed, deliberate legacy TOML save target and receipt atomically.
+    pub fn resolve_legacy_selection(
+        &self,
+        settings: &LegacySaveSettings,
+        resolve_target: impl FnOnce() -> Result<Option<PathBuf>, ProfileError>,
+    ) -> Result<Option<ResolvedSelection>, ProfileError> {
+        selection::resolve_legacy(self, settings, resolve_target)
+    }
+
+    /// Resolve the previously deliberate selection, validating its current occupant.
+    pub fn remembered_selection(&self) -> Result<Option<ResolvedSelection>, ProfileError> {
+        selection::remembered(self)
+    }
+
+    /// List currently readable exact choices for an interactive frontend.
+    pub fn available_selections(&self) -> Result<Vec<ResolvedSelection>, ProfileError> {
+        selection::available(self)
     }
 
     /// Set or clear a profile alias by exact profile UUID.
@@ -1460,6 +1653,47 @@ fn validate_registry(registry: &ProfileRegistry) -> Result<(), ProfileError> {
             || !stored_slot_valid(&slot.native)
         {
             return Err(ProfileError::Corrupt("slot_reference_or_id"));
+        }
+    }
+    if let Some(selection) = &registry.selection {
+        match selection {
+            StoredSelection::Replica { replica_id }
+                if !registry
+                    .replicas
+                    .iter()
+                    .any(|replica| replica.id == *replica_id) =>
+            {
+                return Err(ProfileError::Corrupt("selection_replica_reference"));
+            }
+            StoredSelection::ExactPath { path }
+                if !Path::new(path).is_absolute() || Path::new(path).to_str().is_none() =>
+            {
+                return Err(ProfileError::Corrupt("selection_path"));
+            }
+            _ => {}
+        }
+    }
+    if let Some(receipt) = &registry.legacy_migration {
+        if !Path::new(&receipt.resolved_path).is_absolute()
+            || Path::new(&receipt.resolved_path).to_str().is_none()
+        {
+            return Err(ProfileError::Corrupt("legacy_receipt_path"));
+        }
+        match &receipt.selection {
+            StoredSelection::Replica { replica_id }
+                if !registry
+                    .replicas
+                    .iter()
+                    .any(|replica| replica.id == *replica_id) =>
+            {
+                return Err(ProfileError::Corrupt("legacy_receipt_replica_reference"));
+            }
+            StoredSelection::ExactPath { path }
+                if !Path::new(path).is_absolute() || Path::new(path).to_str().is_none() =>
+            {
+                return Err(ProfileError::Corrupt("legacy_receipt_selection_path"));
+            }
+            _ => {}
         }
     }
     Ok(())

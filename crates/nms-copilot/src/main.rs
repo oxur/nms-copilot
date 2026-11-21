@@ -13,9 +13,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use reedline::{
-    ColumnarMenu, Emacs, FileBackedHistory, KeyCode, KeyModifiers, Keybindings, MenuBuilder,
-    Reedline, ReedlineEvent, ReedlineMenu, Signal, default_emacs_keybindings,
+    ColumnarMenu, Emacs, FileBackedHistory, Keybindings, MenuBuilder, Reedline, ReedlineEvent,
+    ReedlineMenu, Signal, default_emacs_keybindings,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -53,6 +55,18 @@ struct Cli {
     /// Path to a specific NMS save file.
     #[arg(long)]
     save: Option<PathBuf>,
+
+    /// Select an exact profile name, alias, profile ID, or replica ID.
+    #[arg(long, value_name = "SELECTOR")]
+    profile: Option<String>,
+
+    /// Select an exact account alias or ID (requires --slot).
+    #[arg(long, value_name = "SELECTOR")]
+    account: Option<String>,
+
+    /// Select one-based slot 1-15.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=15))]
+    slot: Option<u8>,
 
     /// Disable the rkyv cache and rebuild from the save file.
     #[arg(long)]
@@ -99,8 +113,17 @@ fn main() {
     let config = match Config::load() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Warning: could not load config: {e}");
-            Config::default()
+            if cli.save.is_some() || cli.command.is_some() {
+                eprintln!(
+                    "Warning: could not load config (explicit recovery or standalone command bypasses save selection): {e}"
+                );
+                Config::default()
+            } else {
+                eprintln!(
+                    "Error loading config: {e}; repair ~/.nms-copilot/config.toml or use --save PATH for explicit recovery"
+                );
+                std::process::exit(1);
+            }
         }
     };
 
@@ -135,9 +158,22 @@ fn main() {
         );
     }
 
-    let save_path = resolve_save_path(&cli, &config);
+    let selection = match resolve_save_path(&cli, &config) {
+        Ok(Some(selection)) => selection,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Save selection failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    let save_path = Some(selection.path.clone());
     let no_cache = cli.no_cache || !config.cache_enabled();
-    let cache_path = config.cache_path_for(save_path.as_deref());
+    let cache_path = match selection.replica_id {
+        Some(replica_id) if config.cache.path.is_none() => {
+            paths::cache_path_for_replica(&replica_id.to_string())
+        }
+        _ => config.cache_path_for(save_path.as_deref()),
+    };
 
     let (model, was_cached, _save_version) =
         match load_model(save_path.clone(), &cache_path, no_cache) {
@@ -149,6 +185,10 @@ fn main() {
         };
 
     let watch_config = configured_watcher(&config, save_path.as_deref());
+    eprintln!(
+        "Using save: {} ({})",
+        selection.display_label, selection.origin
+    );
 
     // ── Headless mode: MCP server only ──────────────────────────
     if cli.headless {
@@ -392,10 +432,40 @@ fn build_model_completions(model: &GalaxyModel) -> ModelCompletions {
     }
 }
 
-fn resolve_save_path(cli: &Cli, config: &Config) -> Option<PathBuf> {
+fn resolve_save_path(
+    cli: &Cli,
+    config: &Config,
+) -> Result<Option<nms_save::profiles::ResolvedSelection>, Box<dyn std::error::Error>> {
+    use nms_save::profiles::{RegistryStore, SelectionOrigin, SelectionRequest};
+
+    if cli.save.is_some() && (cli.profile.is_some() || cli.account.is_some()) {
+        return Err("--save cannot be combined with --profile or --account".into());
+    }
+    if cli.profile.is_some() && (cli.account.is_some() || cli.slot.is_some()) {
+        return Err("--profile cannot be combined with --account or --slot".into());
+    }
+    if cli.setup && (cli.profile.is_some() || cli.account.is_some() || cli.slot.is_some()) {
+        return Err("--setup cannot be combined with --profile, --account, or --slot".into());
+    }
     // 1. CLI arg (explicit, highest priority)
     if let Some(p) = cli.save.clone() {
-        return Some(p);
+        return Ok(Some(nms_save::profiles::ResolvedSelection::exact_path(
+            p,
+            SelectionOrigin::ExactPath,
+        )));
+    }
+
+    if cli.account.is_some() && cli.slot.is_none() {
+        return Err("--account requires --slot 1-15".into());
+    }
+    let store = RegistryStore::new(None)?;
+
+    if cli.profile.is_some() || cli.account.is_some() || cli.slot.is_some() {
+        return Ok(Some(store.resolve_selection(&SelectionRequest {
+            profile: cli.profile.clone(),
+            account: cli.account.clone(),
+            slot: cli.slot,
+        })?));
     }
 
     // 2. Explicit interactive setup
@@ -406,40 +476,157 @@ fn resolve_save_path(cli: &Cli, config: &Config) -> Option<PathBuf> {
             );
             std::process::exit(1);
         }
-        return Some(run_setup_or_exit());
+        return choose_and_remember(&store);
     }
 
-    // 3. ENV vars + config file (user has explicitly configured a save)
-    if let Some(p) = config.effective_save_file() {
-        return Some(p);
+    // 3. Environment selectors are exact one-shot overrides and are never migrated.
+    if let Some(p) = environment_save_path()? {
+        return Ok(Some(nms_save::profiles::ResolvedSelection::exact_path(
+            p,
+            SelectionOrigin::ExactPath,
+        )));
     }
 
-    // 4. Auto-detect most recent save before offering interactive setup.
-    if let Ok(save) = nms_save::locate::find_most_recent_save() {
-        return Some(save.path().to_path_buf());
+    // 4. Legacy TOML selection is migrated with its receipt in one registry transaction.
+    let legacy = nms_save::profiles::LegacySaveSettings {
+        path: config
+            .save
+            .path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        dir: config
+            .save
+            .dir
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        file: config
+            .save
+            .file
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+    };
+    if legacy.path.is_some() || legacy.dir.is_some() || legacy.file.is_some() {
+        return Ok(store.resolve_legacy_selection(&legacy, || {
+            nms_save::profiles::selection::resolve_legacy_target(&legacy)
+        })?);
     }
 
-    // 5. Offer the existing setup flow only where stdin can support it.
-    if !cli.headless && io::stdin().is_terminal() {
-        return Some(run_setup_or_exit());
+    // 5. Reopen a deliberate choice or accept a sole current candidate.
+    match store.resolve_selection(&SelectionRequest::default()) {
+        Ok(selection) => Ok(Some(selection)),
+        Err(
+            error @ (nms_save::profiles::ProfileError::SelectionAmbiguous(_)
+            | nms_save::profiles::ProfileError::SelectionRequired(_)),
+        ) if !cli.headless && io::stdin().is_terminal() => {
+            let choices = store.available_selections()?;
+            if choices.len() > 1 {
+                choose_and_remember(&store)
+            } else if choices.len() == 1
+                && matches!(
+                    error,
+                    nms_save::profiles::ProfileError::SelectionAmbiguous(_)
+                )
+            {
+                Err("save selection changed while opening the chooser; retry startup".into())
+            } else {
+                Err(error.into())
+            }
+        }
+        Err(error) => Err(error.into()),
     }
-
-    eprintln!(
-        "No save file was found. Configure one in ~/.nms-copilot/config.toml or use: nms-copilot --save /path/to/save.hg"
-    );
-    None
 }
 
-fn run_setup_or_exit() -> PathBuf {
-    match nms_copilot::setup::run_setup_wizard() {
-        Ok(path) => path,
-        Err(e) => {
-            eprintln!("Setup failed: {e}");
-            eprintln!(
-                "Configure manually in ~/.nms-copilot/config.toml or use: nms-copilot --save /path/to/save.hg"
-            );
-            std::process::exit(1);
+fn environment_save_path() -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    use std::io;
+
+    if let Ok(path) = std::env::var("NMS_SAVE_FILE") {
+        return Ok(Some(PathBuf::from(path)));
+    }
+    if let Ok(directory) = std::env::var("NMS_SAVE_DIR") {
+        let directory = PathBuf::from(directory);
+        return nms_save::locate::find_most_recent_save_in(&directory)
+            .map(|save| Some(save.path().to_path_buf()))
+            .map_err(|error| io::Error::new(io::ErrorKind::NotFound, format!("NMS_SAVE_DIR could not resolve a save in its account directory; repair the path or use --save PATH ({error})")).into());
+    }
+    Ok(None)
+}
+
+fn choose_and_remember(
+    store: &nms_save::profiles::RegistryStore,
+) -> Result<Option<nms_save::profiles::ResolvedSelection>, Box<dyn std::error::Error>> {
+    let choices = store.available_selections()?;
+    if choices.is_empty() {
+        return Err(
+            "no readable local saves are available; register a save root or use --save PATH".into(),
+        );
+    }
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err("the save chooser requires interactive stdin and stderr terminals; provide --profile, --account/--slot, or --save PATH".into());
+    }
+    eprintln!("Choose a save (Up/Down, Enter to confirm, Esc or Ctrl-C to cancel):");
+    for (index, choice) in choices.iter().enumerate() {
+        eprintln!("  {}. {}", index + 1, choice.display_label);
+    }
+    eprint!("Use ↑/↓, then Enter: ");
+    io::stderr().flush()?;
+    let _raw_mode = RawModeGuard::enable()?;
+    let mut selected = None;
+    loop {
+        match event::read()? {
+            Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                if key.code == KeyCode::Esc
+                    || (key.code == KeyCode::Char('c')
+                        && key.modifiers.contains(KeyModifiers::CONTROL))
+                {
+                    eprintln!();
+                    return Ok(None);
+                }
+                match key.code {
+                    KeyCode::Up => {
+                        selected = Some(selected.map_or(choices.len() - 1, |index| {
+                            (index + choices.len() - 1) % choices.len()
+                        }))
+                    }
+                    KeyCode::Down => {
+                        selected = Some(selected.map_or(0, |index| (index + 1) % choices.len()))
+                    }
+                    KeyCode::Enter if selected.is_some() => break,
+                    _ => {}
+                }
+                if let Some(index) = selected {
+                    eprint!(
+                        "\rSelected: {}. {}  ",
+                        index + 1,
+                        choices[index].display_label
+                    );
+                } else {
+                    eprint!("\rNo save selected yet; use Up/Down.  ");
+                }
+                io::stderr().flush()?;
+            }
+            _ => {}
         }
+    }
+    let index = selected.ok_or("no save selected")?;
+    eprintln!();
+    drop(_raw_mode);
+    let choice = &choices[index];
+    let selected = store.use_observed_selection(choice)?;
+    Ok(Some(selected))
+}
+
+struct RawModeGuard;
+
+impl RawModeGuard {
+    fn enable() -> std::io::Result<Self> {
+        enable_raw_mode()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
     }
 }
 
