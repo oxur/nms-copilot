@@ -328,7 +328,7 @@ debounce_ms = 500
 enabled = true
 ```
 
-The cache is separate from your save and is rebuilt when stale or incompatible. Use `--no-cache` to bypass it. If you retain community data only in a library-managed cache, keep its source CSV: a rebuild from the game save cannot restore those imported records. The guides cover [live updates and caching](docs/live-atlas.md) and [HTTP MCP connections](docs/mcp-http.md).
+The cache is separate from your save and is rebuilt when stale or incompatible. Exact `--save` selectors that pass through a symlink use a cache subdirectory keyed by the pinned physical source, so retargeting an alias cannot reuse the previous target's atlas. Direct paths and registered-save cache namespaces keep their existing behavior. Standard macOS `/tmp` and `/var` aliases are treated as ordinary path prefixes. Use `--no-cache` to bypass cache reads and writes. If you retain community data only in a library-managed cache, keep its source CSV: a rebuild from the game save cannot restore those imported records. The guides cover [live updates and caching](docs/live-atlas.md) and [HTTP MCP connections](docs/mcp-http.md).
 
 ---
 

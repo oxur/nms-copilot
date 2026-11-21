@@ -2166,6 +2166,7 @@ dependencies = [
  "reedline 0.46.0",
  "serde",
  "serde_json",
+ "sha2",
  "tabled 0.20.0",
  "tempfile",
  "thiserror 2.0.18",

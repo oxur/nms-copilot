@@ -180,11 +180,12 @@ fn main() {
         .clone()
         .unwrap_or_else(|| selection.path.clone());
     let save_path = Some(model_source_path.clone());
-    let no_cache = cli.no_cache || !config.cache_enabled();
-    let cache_path = effective_cache_path(&config, &selection);
+    let requested_no_cache = cli.no_cache || !config.cache_enabled();
+    let bypass_cache = requested_no_cache || active_source_path.is_none();
+    let cache_path = effective_cache_path(&config, &selection, active_source_path.as_deref());
 
     let (model, was_cached, _save_version) =
-        match load_model(save_path.clone(), &cache_path, no_cache) {
+        match load_model(save_path.clone(), &cache_path, bypass_cache) {
             Ok(result) => result,
             Err(e) => {
                 eprintln!("Error loading save: {e}");
@@ -209,7 +210,8 @@ fn main() {
             model.blocking_read().bases.len(),
         );
         let coordinator = watch_config.and_then(|watch| {
-            let live_cache = (!no_cache).then(|| cache_path.clone());
+            let live_cache =
+                (!requested_no_cache && active_source_path.is_some()).then(|| cache_path.clone());
             match start_coordinator(Arc::clone(&model), watch, live_cache, &selection) {
                 Ok(coordinator) => Some(coordinator),
                 Err(error) => {
@@ -247,7 +249,7 @@ fn main() {
             was_cached,
             watch_config,
             cache_path,
-            no_cache,
+            no_cache: requested_no_cache,
             active_source_path,
             mcp_addr,
         },
@@ -809,8 +811,12 @@ fn configured_watcher(config: &Config, save_path: Option<&Path>) -> Option<Watch
     })
 }
 
-fn effective_cache_path(config: &Config, selection: &ResolvedSelection) -> PathBuf {
-    if let Some(replica_id) = selection.replica_id {
+fn effective_cache_path(
+    config: &Config,
+    selection: &ResolvedSelection,
+    physical_source: Option<&Path>,
+) -> PathBuf {
+    let existing_path = if let Some(replica_id) = selection.replica_id {
         if let Some(configured) = config.cache.path.as_ref() {
             return configured
                 .parent()
@@ -824,8 +830,73 @@ fn effective_cache_path(config: &Config, selection: &ResolvedSelection) -> PathB
             &replica_id.to_string(),
             save_cache_namespace(&selection.path),
         );
+    } else {
+        config.cache_path_for(Some(&selection.path))
+    };
+
+    if !path_has_symlink_component(&selection.path) {
+        return existing_path;
     }
-    config.cache_path_for(Some(&selection.path))
+    let Some(physical_source) = physical_source else {
+        // Callers disable cache I/O when the physical source cannot be pinned.
+        return existing_path;
+    };
+    let anchor = existing_path.parent().unwrap_or_else(|| Path::new("."));
+    anchor
+        .join("physical-source")
+        .join(physical_path_digest(physical_source))
+        .join("galaxy.rkyv")
+}
+
+fn path_has_symlink_component(path: &Path) -> bool {
+    let mut current = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::env::current_dir().unwrap_or_default()
+    };
+    for component in path.components() {
+        match component {
+            std::path::Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                continue;
+            }
+            std::path::Component::RootDir => {
+                current.push(component.as_os_str());
+                continue;
+            }
+            std::path::Component::CurDir => continue,
+            std::path::Component::ParentDir => {
+                current.push(component.as_os_str());
+                continue;
+            }
+            std::path::Component::Normal(name) => current.push(name),
+        }
+        if is_platform_path_alias(&current) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+fn is_platform_path_alias(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if path == Path::new("/var") || path == Path::new("/tmp") {
+        return true;
+    }
+    let _ = path;
+    false
+}
+
+fn physical_path_digest(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    format!("{:x}", digest)
 }
 
 fn save_cache_namespace(save_path: &Path) -> &std::ffi::OsStr {
@@ -888,7 +959,7 @@ impl ReplGeneration {
             .unwrap_or_else(|| resolved.path.clone());
         let before = observed_file_hint(&model_source_path)
             .map_err(|e| format!("could not inspect selected save: {e}"))?;
-        let cache_path = effective_cache_path(config, &resolved);
+        let cache_path = effective_cache_path(config, &resolved, pinned_source_path.as_deref());
         // Candidate construction is deliberately cold: load_or_rebuild otherwise
         // writes a cache before the selection transaction can commit.
         let (candidate, _, _) = load_model(Some(model_source_path.clone()), &cache_path, true)
@@ -913,7 +984,8 @@ impl ReplGeneration {
             debounce: watch.debounce,
         });
         let candidate_coordinator = candidate_watch.and_then(|watch| {
-            let live_cache = (!no_cache).then(|| cache_path.clone());
+            let live_cache =
+                (!no_cache && pinned_source_path.is_some()).then(|| cache_path.clone());
             match LiveSaveCoordinator::start_registered_paused(
                 Arc::clone(&candidate_model),
                 watch,
@@ -1947,6 +2019,125 @@ mod tests {
             assert_eq!(watch.save_path, path);
             assert_eq!(watch.debounce, Duration::from_millis(expected));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_exact_alias_cache_uses_physical_source_digest_and_configured_anchor() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let first_root = temporary.path().join("physical-a");
+        let second_root = temporary.path().join("physical-b");
+        let first_account = first_root.join("same-account");
+        let second_account = second_root.join("same-account");
+        std::fs::create_dir_all(&first_account).unwrap();
+        std::fs::create_dir_all(&second_account).unwrap();
+        let first = first_account.join("save.hg");
+        let second = second_account.join("save.hg");
+        std::fs::write(&first, b"a").unwrap();
+        std::fs::write(&second, b"b").unwrap();
+        let file_alias = temporary.path().join("file-alias.hg");
+        symlink(&first, &file_alias).unwrap();
+
+        let selection = ResolvedSelection::exact_path(
+            file_alias.clone(),
+            nms_save::profiles::SelectionOrigin::ExactPath,
+        );
+        let default = Config::default();
+        let first_pin = pin_physical_source(&file_alias).unwrap();
+        let first_cache = effective_cache_path(&default, &selection, Some(&first_pin));
+        assert!(
+            first_cache.ends_with(
+                Path::new("physical-source")
+                    .join(physical_path_digest(&first_pin))
+                    .join("galaxy.rkyv")
+            )
+        );
+        assert_eq!(
+            first_cache,
+            effective_cache_path(&default, &selection, Some(&first_pin))
+        );
+
+        std::fs::remove_file(&file_alias).unwrap();
+        symlink(&second, &file_alias).unwrap();
+        let second_pin = pin_physical_source(&file_alias).unwrap();
+        let second_cache = effective_cache_path(&default, &selection, Some(&second_pin));
+        assert_ne!(first_cache, second_cache);
+
+        let direct = ResolvedSelection::exact_path(
+            first.clone(),
+            nms_save::profiles::SelectionOrigin::ExactPath,
+        );
+        assert_eq!(
+            effective_cache_path(&default, &direct, Some(&first)),
+            paths::cache_path_for_save(&first)
+        );
+
+        let first_directory_alias = temporary.path().join("directory-alias-a");
+        let second_directory_alias = temporary.path().join("directory-alias-b");
+        symlink(&first_root, &first_directory_alias).unwrap();
+        symlink(&second_root, &second_directory_alias).unwrap();
+        let first_aliased_source = first_directory_alias.join("same-account/save.hg");
+        let second_aliased_source = second_directory_alias.join("same-account/save.hg");
+        let first_directory_pin = pin_physical_source(&first_aliased_source).unwrap();
+        let second_directory_pin = pin_physical_source(&second_aliased_source).unwrap();
+        let mut configured = Config::default();
+        let configured_path = temporary.path().join("configured/cache.rkyv");
+        configured.cache.path = Some(configured_path.clone());
+        let first_aliased_directory_selection = ResolvedSelection::exact_path(
+            first_aliased_source,
+            nms_save::profiles::SelectionOrigin::ExactPath,
+        );
+        let second_aliased_directory_selection = ResolvedSelection::exact_path(
+            second_aliased_source,
+            nms_save::profiles::SelectionOrigin::ExactPath,
+        );
+        let first_configured_cache = effective_cache_path(
+            &configured,
+            &first_aliased_directory_selection,
+            Some(&first_directory_pin),
+        );
+        let second_configured_cache = effective_cache_path(
+            &configured,
+            &second_aliased_directory_selection,
+            Some(&second_directory_pin),
+        );
+        assert!(first_configured_cache.starts_with(configured_path.parent().unwrap()));
+        assert_ne!(first_configured_cache, second_configured_cache);
+        assert_ne!(first_configured_cache, configured_path);
+        assert_eq!(
+            second_configured_cache,
+            configured_path
+                .parent()
+                .unwrap()
+                .join("physical-source")
+                .join(physical_path_digest(&second_directory_pin))
+                .join("galaxy.rkyv")
+        );
+
+        assert_eq!(
+            effective_cache_path(&configured, &direct, Some(&first)),
+            configured_path
+        );
+        let mut registered = direct.clone();
+        registered.replica_id = Some(
+            nms_save::profiles::ReplicaId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
+        );
+        assert_eq!(
+            effective_cache_path(&configured, &registered, Some(&first)),
+            configured
+                .cache
+                .path
+                .as_ref()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("profiles-cache")
+                .join(registered.replica_id.unwrap().to_string())
+                .join("save.hg")
+                .join("galaxy.rkyv")
+        );
     }
 
     #[test]

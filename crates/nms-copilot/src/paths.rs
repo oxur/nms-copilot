@@ -5,6 +5,10 @@
 //! account and slot components in [`cache_path_for_save`] come from the
 //! immediate parent directory name and file stem. This mapping is not
 //! canonicalized, and distinct save paths can therefore map to the same cache.
+//! Copilot startup adds a physical-source digest subdirectory for exact
+//! selectors that pass through a selected symlink; standard macOS `/tmp` and
+//! `/var` aliases remain ordinary prefixes. This lexical helper remains
+//! unchanged for direct paths and registered-replica namespaces.
 //!
 //! # Examples
 //!

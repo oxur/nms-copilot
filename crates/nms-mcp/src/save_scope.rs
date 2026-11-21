@@ -413,12 +413,13 @@ mod tests {
                 .expect("fixture JSON");
         save["CommonStateData"]["SaveName"] = json!("Conventional active");
         std::fs::write(&active_path, serde_json::to_vec(&save).unwrap()).unwrap();
+        let active_source = std::fs::canonicalize(&active_path).unwrap();
         let store = RegistryStore::new(Some(temporary.path().join("app"))).unwrap();
 
         let inventory = project_inventory_with_root(
             &store,
             None,
-            Some(&active_path),
+            Some(&active_source),
             Some(PathBuf::from(&root)),
         )
         .unwrap();

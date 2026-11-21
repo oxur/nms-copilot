@@ -39,6 +39,7 @@ ratatui = { workspace = true }
 reedline = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 thiserror = { workspace = true }
 toml = { workspace = true }
 nms-mcp = { workspace = true, default-features = false }
