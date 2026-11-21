@@ -9,3 +9,4 @@ Required verification is native terminal and actual localhost MCP behavior, a co
 | Assignment | Issued | Previous | Why |
 |---|---|---|---|
 | [cc-prompt.md](cc-prompt.md) | 2026-11-20 | — | Open safe REPL switching from the accepted Slice03 source |
+| [cc-prompt-iteration02.md](cc-prompt-iteration02.md) | 2026-11-20 | [cc-prompt.md](cc-prompt.md) | Reproduced a foreign occupant being applied under the watched registered identity. Keep identity pinned before applying watcher changes. |
