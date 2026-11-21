@@ -7,6 +7,7 @@ import tempfile
 from scope import (
     Fixture, Session, assert_invalid, command, drive, inventory_row, marker, payload, prepare_four,
 )
+from watch_identity import active_x, wait_x, watch_config
 
 
 def rename_and_conflict(fixture):
@@ -140,6 +141,31 @@ def retargeted_alias(fixture, expect_disagreement):
     print(f'After symlink retarget, model remains at voxel 101 and the active row is {active_name}.')
 
 
+def watching_alias(fixture):
+    watch_config(fixture)
+    original_config = fixture.config.read_bytes()
+    linked = fixture.home / 'Watched launch alias.hg'
+    linked.symlink_to(fixture.a)
+    client = Session(fixture, '--save', str(linked))
+    try:
+        assert active_x(client) == 101
+        replacement = fixture.home / 'Watched replacement alias.hg'
+        replacement.symlink_to(fixture.b)
+        replacement.replace(linked)
+        marker(fixture.b, 'Different slot', 1794, 222, 0, 'B Updated Base', 1700000082)
+        marker(fixture.a, 'Loaded slot', 1793, 121, 0, 'A Updated Base', 1700000083)
+        changed_sources = fixture.snapshot()
+        wait_x(client, 121)
+        inventory = payload(client.call('list_saves', {}))
+        active = [row['in_game_name'] for row in inventory['saves'] if row['active']]
+        assert active == ['Loaded slot'], inventory
+        assert fixture.snapshot() == changed_sources and fixture.config.read_bytes() == original_config
+    finally:
+        client.close()
+    assert not fixture.registry.exists()
+    print('PASS: after retarget, the watcher still updates only the physical save loaded at startup')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expect-retarget-disagreement', action='store_true')
@@ -151,3 +177,6 @@ if __name__ == '__main__':
         conventional_active(Fixture(path, conventional=True))
     with tempfile.TemporaryDirectory(prefix='nms-arc-symlink-retarget.') as path:
         retargeted_alias(Fixture(path, conventional=True), arguments.expect_retarget_disagreement)
+    if not arguments.expect_retarget_disagreement:
+        with tempfile.TemporaryDirectory(prefix='nms-arc-symlink-watch.') as path:
+            watching_alias(Fixture(path, conventional=True))

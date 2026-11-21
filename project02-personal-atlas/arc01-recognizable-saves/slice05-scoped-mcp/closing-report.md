@@ -77,3 +77,17 @@ On 2026-11-21 I resolved the fresh composition findings against the same dedicat
 - I rebuilt the exact committed binaries and attempted `/tmp/nms-arc-fsync.wzqaGs/replay.py` once against them. The restricted sandbox denied its local HTTP bind at `127.0.0.1:0` (`Operation not permitted`), so that exact-commit rerun is recorded as blocked. CDC has copied the exact committed binaries and will run the composed exact-tip native gate; this report does not represent that pending gate as passed.
 
 This remains CC proposed-done pending CDC's exact-tip native verification and fresh independent disposition. The earlier Slice05 intake and replay history above is preserved verbatim as prior evidence; this section records the correction round rather than replacing it.
+
+## Iteration 03 correction — pin loaded physical source
+
+Source correction committed as `8c722a338e778268cc35d2571c4ddc4b5e9dab1b` on `codex/project02-arc01-inventory`, directly after `ab010f4cba8134ad15a8fc28fbdee18ca2b4187e`. The commit changes only `crates/nms-copilot/src/main.rs` and `crates/nms-mcp/src/save_scope.rs` and includes both contiguous co-author trailers.
+
+Startup now canonicalizes an exact selector once before cache freshness/source load. The original selection remains the display and cache namespace; the pinned physical path is used for model loading, watcher setup, and the captured active MCP route. If canonicalization cannot establish identity, checked exact-file loading can still proceed, but no active inventory match is projected and watching is unavailable with a local warning. REPL switch preparation uses its own pre-load physical pin for source recheck, watcher, and route publication. MCP inventory compares each candidate to the already-pinned active path and never re-resolves a live alias.
+
+- `make format`, `make lint`, and `git diff --check` — passed.
+- `cargo test -p nms-copilot --bin nms-copilot test_pinned_symlink_source_survives_retarget_for_load_and_watch --offline` — passed. It proves a load still reads physical A (voxel 101) after selector L is retargeted to B, while the watcher path remains A.
+- `cargo test -p nms-mcp --lib test_conventional_inventory_uses_pinned_source_after_alias_retarget --offline` — passed. The inventory marks A active and B inactive after L is retargeted, and emits no selector path.
+- `cargo check -p nms-copilot --no-default-features --offline` and `cargo build -p nms-copilot --offline` — passed.
+- CDC's native replay on the rebuilt debug binary reported that watcher-disabled L→A startup stayed at voxel 101 and marked A after L→B retarget. With watching enabled, writes to B/222 and physical A/121 resulted only in A/121; A remained active and the original config stayed unchanged. CDC also reproduced the prior `ab010f4` binary following B/222 under that watcher control. The rebuilt source tree was subsequently committed unchanged as `8c722a338e778268cc35d2571c4ddc4b5e9dab1b`; a binary digest was not captured for this replay.
+
+CC proposes this corrective iteration done pending CDC's exact composed-tip replay and fresh disposition. No planning ledger row is closed by this receipt. No external publication or real household save was used.
