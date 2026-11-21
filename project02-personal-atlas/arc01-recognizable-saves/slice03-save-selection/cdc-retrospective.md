@@ -1,0 +1,5 @@
+# CDC retrospective — Arc01 Slice03
+
+The first-run and remembered paths needed different evidence. A registered default exercised a known replica but could not expose the cold chooser's missing association or the old config syntax. Reading the config loader alongside an independent native replay found both parser representations and a first-run negative no ordinary unit test covered. Keep a cold application directory, a populated registry and a changed physical occupant in the next fixture. Carry the same practice across transports, with independent game-location anchors and active-state checks.
+
+The first successful terminal selection reached the listener, where the default execution sandbox denied the loopback bind. Keeping the exact failure and retrying the witness on the native substrate established the PTY and real stdio outcomes without treating the sandbox failure as a product failure. Keep doing the native workspace gate once per handoff, with an exact worktree and revision, before advancing an acceptance ledger.

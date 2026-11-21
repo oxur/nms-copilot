@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.5 — 2026-11-20. Status: active in Autonomous Mode. Slice03 execution opened. Slices01 and 02 independently accepted locally.
+Version: 1.6 — 2026-11-20. Status: active in Autonomous Mode. Slice04 execution opened. Slices01–03 independently accepted locally.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -34,10 +34,10 @@ Completed assignment: [Slice02 durable profiles and aliases](slice02-durable-pro
 | 01 — [Readable inventory](slice01-readable-inventory/slice-plan.md) | Shared bounded file inventory plus `nms saves`, details and JSON across explicit roots; names, context, last-recorded platform, file state and pairing are visible | Existing checked parser/locator. No registry, persistent IDs, merging or selection changes. |
 | 02 — [Durable profiles and aliases](slice02-durable-profiles/slice-plan.md) | Register roots/accounts/physical replicas; stable local save IDs; aliases and explicit link/separate operations through CLI; retain unavailable registrations | Accepted Slice01; settle native-ID representation/path support and replica rules before issuing. Lock/atomic-replace/restart/error checks land here. No inference from shared names/UID alone. |
 | 03 — [Shared selection and native startup](slice03-save-selection/slice-plan.md) | Exact path/profile/account-slot resolution, deliberate remembered selection, legacy migration, chooser/cancel and named status across save-consuming CLI/startup entrypoints | Accepted registry and Duncan's startup choice. Freeze clap grammar and precedence before issuing. Real native chooser with Duncan belongs here, not only final acceptance. |
-| 04 — Safe REPL switching | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
+| 04 — [Safe REPL switching](slice04-safe-repl-switching/slice-plan.md) | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
 | 05 — Scoped MCP and arc composition | MCP inventory/explicit read scope through the same service; four-save cross-interface journey, migration/registry contention/recovery and native switch witness | Accepted relevant child capabilities. No implicit mutation of human selection, journal authorship or catalog requirement. This slice includes remaining product wiring, not an evidence-only substitute. |
 
-Slices01 and 02 are independently accepted on the local branch. [Slice03](slice03-save-selection/cc-prompt.md) is the current assignment. It consumes the checked inventory and profile registry using Duncan’s confirmed startup preference. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
+Slices01–03 are independently accepted on the local branch. [Slice03](slice03-save-selection/cdc-verification.md) pinned shared selection, migration and native startup at `24aa097`. [Slice04](slice04-safe-repl-switching/cc-prompt.md) is the current assignment. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
 
 ## Decisions and held work
 
@@ -67,3 +67,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.4 — 2026-11-20:** Accept Slice02 at `a54ad56`. The native-ID format observation supports conservative slot pairing. Durable profiles, aliases, explicit links and recovery were reproduced locally. This continuation stops at Slice02.
 
 - **1.5 — 2026-11-20:** Duncan explicitly authorizes continuation through the entire arc with the already approved CDC and CC settings. Open Slice03 from accepted a54ad56 and advance through remaining slices and independent arc composition within authorization.
+
+- **1.6 — 2026-11-20:** Independently accept Slice03 at `24aa097` after the native chooser, deliberate reopen and historical TOML checks. Open Slice04 from that exact local revision for coherent REPL switching.
