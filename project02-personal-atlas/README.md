@@ -1,6 +1,6 @@
 # Project02 — Your saves and searchable atlas
 
-Status: **Arc01 active in Autonomous Mode**, 2026-11-20. Slice01’s [readable save inventory](arc01-recognizable-saves/slice01-readable-inventory/cdc-verification.md) is independently accepted on the local Arc01 branch. [Arc01](arc01-recognizable-saves/arc-plan.md) records the authorized endpoint and the remaining work.
+Status: **Arc01 active in Autonomous Mode**, 2026-11-20. Slice01’s [readable save inventory](arc01-recognizable-saves/slice01-readable-inventory/cdc-verification.md) is independently accepted on the local Arc01 branch. [Arc01](arc01-recognizable-saves/arc-plan.md) records the authorized endpoint and the active [Slice02 profiles and aliases](arc01-recognizable-saves/slice02-durable-profiles/slice-plan.md) assignment.
 
 Start with the [current project plan](project-plan.md) and [current acceptance ledger](ledger.md), then the [save/account experience](artifacts/save-account-ux.md) and [current architecture](design.md). The [repository roadmap/backlog](../backlog.md) records the approved six-project grouping and future wishes.
 
