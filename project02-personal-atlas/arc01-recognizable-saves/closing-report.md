@@ -69,6 +69,8 @@ The eleven source patches have identical stable patch IDs after replay on main. 
 
 The isolated restricted MCP run timed out in the watcher lifecycle test. The same test passed in the approved full native workspace run. The canonical-path unit fixture that failed on the preceding source also passed, as did the held-emission and configured alias-cache regressions.
 
+Final custody checks found three documentation hunks from an iteration 04 patch mistakenly applied to the original checkout. CC identified that write. CDC matched the full patch against the authored documentation diff and reversed only those hunks. The original checkout is clean at `8ff160b`. Installing the temporary Rust 1.91.0 compiler also triggered rustup’s self-update to 1.29.3. The default compiler reports Rust 1.99.1.
+
 ## Remaining arc and project dispositions
 
 - A01-06 retains the joint native chooser/switch witness on Duncan’s actual household saves. The synthetic fixture exercises the same app and branches with generated inputs.
