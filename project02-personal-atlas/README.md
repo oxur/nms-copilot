@@ -14,4 +14,4 @@ The ledger accounts for all24 pre-split IDs and two allocated arithmetic correct
 
 Planning stays in the existing orphan `planning` worktree under `project02-personal-atlas/`. Use the root backlog for cross-project scope and project/arc/slice plans for actual delivery. Detail only the next agreed arc/slice near execution. Integration, supported release evidence and separately authorized publication remain distinct.
 
-Current assignment (relative to this project): `arc01-recognizable-saves/slice01-readable-inventory/cc-prompt-iteration01.md`. The first useful result is named, read-only CLI inventory; registry, chooser, safe REPL switching and scoped MCP follow within Arc01. Startup preference is pending Duncan and does not block inventory.
+Current assignment (relative to this project): `arc01-recognizable-saves/slice01-readable-inventory/cc-prompt-iteration01.md`. The first useful result is named, read-only CLI inventory; registry, chooser, safe REPL switching and scoped MCP follow within Arc01. Duncan selected reopening the last deliberately selected save as the startup default for Slice03.

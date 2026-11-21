@@ -14,7 +14,7 @@ Autonomous Mode uses two contributors. Sofie is CDC on GPT-6.2 Sol High, and the
 
 The preserved initial prompt supplies exact result/error shapes, decoder bounds, root semantics, flags, ordering, failure policies and test cases. It is the current slice's implementation contract; report contradictions before affected changes. Read-only per-file results do not establish logical save identity. Slot/name equality must not merge rows. Do not add registry, aliases, automatic startup selection, `--profile`, REPL/MCP commands, database, ownership enrichment or native-ID interpretation here. These remain explicitly owned by later slices/arcs.
 
-The startup question is pending Duncan and does not affect a nonselecting inventory. The inventory metadata fields already exist in checked parser output; no field-stability investigation or external-data acquisition is authorized. The decoder limit plumbing is the minimum needed for bounded inventory; it does not independently close B03/P02-25, move its required platform proof, or authorize a general parser redesign.
+Duncan’s startup preference applies to Slice03. This inventory reports save files without selecting them. The inventory metadata fields already exist in checked parser output; no field-stability investigation or external-data acquisition is authorized. The decoder limit plumbing is the minimum needed for bounded inventory; it does not independently close B03/P02-25, move its required platform proof, or authorize a general parser redesign.
 
 ## Verification and return
 

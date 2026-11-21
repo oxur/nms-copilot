@@ -1,6 +1,6 @@
 # Save and account experience — Arc01 design
 
-**Current ownership — 2026-10-27:** Friendly inventory/selection/switching remains FIRST in current [Project02 Arc01](../project-plan.md). General settings/output and remaining existing-command REPL parity are current Arc02. This design's concrete selector grammar, replica-link mechanisms and startup preference remain proposals until their stated decisions are settled. Reserve separate play/read/future-authorship identities, while the notebook/culture mutation behaviors described in the dated augmentation belong to their later projects in the [repository backlog](../../backlog.md). No database or notebook implementation is a prerequisite for friendly saves.
+**Current ownership — 2026-10-27:** Friendly inventory/selection/switching remains FIRST in current [Project02 Arc01](../project-plan.md). General settings/output and remaining existing-command REPL parity are current Arc02. The concrete selector grammar and replica-link mechanisms remain proposals. Duncan approved the startup default on 2026-11-20, as recorded under Selection contract. Reserve separate play/read/future-authorship identities, while the notebook/culture mutation behaviors described in the dated augmentation belong to their later projects in the [repository backlog](../../backlog.md). No database or notebook implementation is a prerequisite for friendly saves.
 
 Status: proposed behavior, 2026-10-03. This document is a design artifact, not an arc implementation plan.
 
@@ -68,7 +68,7 @@ Resolution order:
 
 “Latest file anywhere” becomes an explicit opt-in policy. Within a logical save, file mtime may rank candidate physical versions, but the result says “file updated,” not “last played.” Retain both candidates and expose equal-time/metadata disagreements. A malformed newest file must not silently turn a read into an older successful save; show the failure and offer the last readable version explicitly.
 
-The startup default above is provisional pending the user preference. Explicit `use` persists the preference; one-shot `--save`/`--profile` overrides do not. Listing saves does not alter the preference. Cancellation is a normal outcome and leaves the current selection intact.
+Duncan approved reopening the last deliberately selected save as the startup default on 2026-11-20. Explicit selectors take precedence, and an unavailable remembered save produces the actionable error described above. Explicit `use` persists the preference; one-shot `--save`/`--profile` overrides do not. Listing saves does not alter the preference. Cancellation is a normal outcome and leaves the current selection intact.
 
 ## Scanning, configuration, and switching
 
@@ -105,4 +105,4 @@ A note/image composition captures author, resolved subjects and source snapshot 
 
 G01/G10 must test whether discovery-owner fields identify an account or a specific traveller. Until supported, an owner-account match alone cannot assign a claim to one of that account's saves. This uncertainty does not block separate save journals.
 
-These requirements expand the 2026-10-03 proposal; startup preference remains provisional. Command spellings and editor keybindings are still to be validated. See [journals/media](journals-and-media.md) and [cultures/exploration](cultures-and-exploration.md).
+These requirements expand the 2026-10-03 proposal. The 2026-11-20 startup decision is recorded under Selection contract. Command spellings and editor keybindings are still to be validated. See [journals/media](journals-and-media.md) and [cultures/exploration](cultures-and-exploration.md).

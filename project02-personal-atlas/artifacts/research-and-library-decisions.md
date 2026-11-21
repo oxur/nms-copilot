@@ -21,7 +21,7 @@ The [current six-arc plan](../project-plan.md), [current architecture](../design
 | G13 — Frontier composition | Exploration-tools project after the applicable research/culture inputs. Existing routing is reused; new visualization/stronger B05 route guarantees are not silently added. |
 | G14 — Regions/names | Spatial-evidence research and traveller-culture presentation; observed/derived/user-labelled claims stay separate. Not a Project02 completion gate. |
 
-Decision-register scope update: D01–D08 retain friendly-selection/conditional-engine/optional-FTS direction; D06 startup preference is still provisional until Duncan answers. D09's separate active/read scope applies now, while journal authorship belongs to the notebook. D10's honest discovery evidence applies now, culture semantics later. D11/D12/D14 move with spatial research/cultures; D13 moves to the notebook. Research trials need a separately agreed useful question, consumer, concrete budget and stop/fallback condition. This routing notice does not commission any of them.
+Decision-register scope update: D01–D08 retain friendly-selection/conditional-engine/optional-FTS direction; Duncan confirmed D06 on 2026-11-20. D09's separate active/read scope applies now, while journal authorship belongs to the notebook. D10's honest discovery evidence applies now, culture semantics later. D11/D12/D14 move with spatial research/cultures; D13 moves to the notebook. Research trials need a separately agreed useful question, consumer, concrete budget and stop/fallback condition. This routing notice does not commission any of them.
 
 The old Gates/Decisions/Arc labels below are historical, not a second current roadmap. Field/API claims remain qualified by their dated sources. Future experiments retain necessary outcomes and errors using normal project records, without a new mandatory capture framework.
 
@@ -36,7 +36,7 @@ Initial research date: 2026-10-03; augmentation: 2026-10-11. Original version ob
 | D03 | Retain raw evidence plus typed relational observations and derived spatial graphs | Proposed; supports re-extraction, history, relationships, and existing routing without forcing one representation to do everything. |
 | D04 | Prefer DuckDB, behind a feasibility gate | Conditional; analytic appeal must be weighed against native packaging and process ownership. |
 | D05 | Keep existing CLI/REPL libraries; add metadata and shared selection logic | Proposed; a full-screen TUI rewrite is unnecessary for readable names. |
-| D06 | Remember explicit selection, make switching visible and easy | Provisional preference; user answer pending. |
+| D06 | Remember explicit selection, make switching visible and easy | Approved by Duncan on 2026-11-20: reopen the last deliberately selected save. |
 | D07 | Defer Tantivy and DuckDB FTS | Confirmed low priority; reserve projection identity/generation contracts, not an implementation dependency. |
 | D08 | Preserve local config location and logging conventions | Proposed scope control; no unrelated XDG/tracing migration. |
 | D09 | Separate active play, read-query scope and journal authorship | Confirmed requirement; explicit cross-save queries preserve active selection and distinct narratives. |
