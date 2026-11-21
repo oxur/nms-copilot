@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.3 — 2026-11-20. Status: active in Autonomous Mode. Slice01 independently accepted locally, Slice02 open.
+Version: 1.4 — 2026-11-20. Status: active in Autonomous Mode. Slices01 and 02 independently accepted locally.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -24,7 +24,7 @@ Duncan authorized Autonomous Mode on 2026-11-20 for Project02 Arc01, through its
 | CDC, this Codex chat | OpenAI GPT-6.2 Sol, High | Active turn context reports `gpt-6.2-sol`, `high`. |
 | CC, implementation contributor | OpenAI GPT-6 Luna, High | Codex accepted explicit `gpt-6-luna`, `high` dispatch to `/root/cc_inventory`. Separate backend identity is unreported. |
 
-Current assignment: [Slice02 durable profiles and aliases](slice02-durable-profiles/cc-prompt.md) with CC `/root/cc_inventory`, source base `8f6725b`. Completed assignment: [Slice01 correction](slice01-readable-inventory/cc-prompt-iteration02.md), independently accepted at `8f6725b`. [Slice01 verification](slice01-readable-inventory/cdc-verification.md) records the first inventory gate. Source preflight on 2026-11-20 confirmed the clean `8ff160b` checkout and a cached remote counterpart with an identical tree. Current local and cached remote `main` are `57da638`. Target source branch remains `codex/project02-arc01-inventory`. Dedicated source checkout: `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory`, created clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`. The first sandboxed branch creation was denied for the Git ref lock; the approved scoped retry succeeded. Planning remains in the existing orphan `planning` worktree at `28dc43e` plus local Project02 planning changes. Preserve Project01 Slice49. Local commits are in scope. Push, PR, merge, publication and hosted CI effects require separate authorization. Duncan’s startup choice is recorded below for Slice03.
+Completed assignment: [Slice02 durable profiles and aliases](slice02-durable-profiles/cc-prompt.md) with CC `/root/cc_inventory`, source base `8f6725b`, independently accepted at `a54ad56`. [Slice02 verification](slice02-durable-profiles/cdc-verification.md) records the registry evidence. Completed assignment: [Slice01 correction](slice01-readable-inventory/cc-prompt-iteration02.md), independently accepted at `8f6725b`. [Slice01 verification](slice01-readable-inventory/cdc-verification.md) records the first inventory gate. Source preflight on 2026-11-20 confirmed the clean `8ff160b` checkout and a cached remote counterpart with an identical tree. Current local and cached remote `main` are `57da638`. Target source branch remains `codex/project02-arc01-inventory`. Dedicated source checkout: `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory`, created clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`. The first sandboxed branch creation was denied for the Git ref lock; the approved scoped retry succeeded. Planning remains in the existing orphan `planning` worktree at `28dc43e` plus local Project02 planning changes. Preserve Project01 Slice49. Local commits are in scope. Push, PR, merge, publication and hosted CI effects require separate authorization. Duncan’s startup choice is recorded below for Slice03.
 
 
 ## Slice breakdown
@@ -37,7 +37,7 @@ Current assignment: [Slice02 durable profiles and aliases](slice02-durable-profi
 | 04 — Safe REPL switching | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
 | 05 — Scoped MCP and arc composition | MCP inventory/explicit read scope through the same service; four-save cross-interface journey, migration/registry contention/recovery and native switch witness | Accepted relevant child capabilities. No implicit mutation of human selection, journal authorship or catalog requirement. This slice includes remaining product wiring, not an evidence-only substitute. |
 
-Slice01 has the first accepted work packet. Slice02 is active under the same Autonomous Mode settings. Its work packet binds the native-ID representation and replica-link rules and identifies the evidence boundary. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
+Slices01 and 02 are independently accepted on the local branch. Slice03 is the next planned increment. It consumes the checked inventory and profile registry using Duncan’s confirmed startup preference. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
 
 ## Decisions and held work
 
@@ -63,3 +63,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.2 — 2026-11-20:** Accept Slice01 at `8f6725b`. The follow-up made preferred-file ordering consistent with the reported metadata during a concurrent save. The approved native-capable workspace replay passed. Arc composition, remaining slices and their gates stay open.
 
 - **1.3 — 2026-11-20:** Duncan continues in the same Autonomous Mode setup for Slice02. Inspect the existing two local slot pairs for encoding only and bind conservative pairing. Open the durable profiles and aliases assignment.
+
+- **1.4 — 2026-11-20:** Accept Slice02 at `a54ad56`. The native-ID format observation supports conservative slot pairing. Durable profiles, aliases, explicit links and recovery were reproduced locally. This continuation stops at Slice02.

@@ -1,7 +1,7 @@
 # Project02 — Your saves and searchable atlas
 
 Version: 2.2 — 2026-11-20. Project: `project02-personal-atlas`.
-Status: active. Duncan authorized Autonomous Mode through Arc01 on 2026-11-20. Slice01 readable inventory is independently accepted locally at `8f6725b`. Arc composition remains open.
+Status: active. Duncan authorized Autonomous Mode through Arc01 on 2026-11-20. Slice01 readable inventory was independently accepted at `8f6725b`, and Slice02 durable profiles and aliases at local `a54ad56`. Arc composition remains open.
 Depends on: accepted Project01 parser, galaxy-qualified model/query/cache and application-coordinator capabilities at the applicable source revision. Blocks: the existing Project03 integration reservation's after-Project02 gate; later projects consume the particular atlas inputs they need. Related: [repository roadmap/backlog](../backlog.md), `project01-mvp`.
 
 Duncan approved splitting the former nine-arc vision into six projects and authorized this reconciliation. This document now defines Project02's bounded delivery. The notebook, traveller cultures, spatial research and exploration tools have retained destinations in the repository backlog; Project03 keeps its integration reservation. Their production delivery or feasibility does not gate Project02 closure. Technical mechanisms remain proposals where stated. The 2026-10-27 reconciliation authorized planning. Duncan’s 2026-10-28 kickoff now opens Arc01 and its first implementation assignment under the default Two-Contributor Workflow; it does not authorize research trials, publication or automatic advancement into another project.

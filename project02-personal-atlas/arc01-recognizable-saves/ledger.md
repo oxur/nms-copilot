@@ -1,11 +1,11 @@
 # Arc01 acceptance ledger
 
-Version: 1.1 — 2026-11-20. Slice01 accepted; seven arc rows remain open. Parent: P02-01, Arc01 portion of P02-23; preserve scope foundations for P02-08/11/17/18.
+Version: 1.2 — 2026-11-20. Slices01 and 02 accepted locally. Six arc rows remain open. Parent: P02-01, Arc01 portion of P02-23; preserve scope foundations for P02-08/11/17/18.
 
 | ID | Criterion | Verify | Significance | Origin | Status | Evidence | Notes |
 |---|---|---|---|---|---|---|---|
 | A01-01 | Slice01 delivers bounded readable inventory through the actual CLI and shared library | Independent child review and positive/partial/error JSON/human consumer checks | correctness-grade | First useful increment | done | [Slice01 CDC verification](slice01-readable-inventory/cdc-verification.md), reproduced | No selection or identity-merging claim |
-| A01-02 | Slice02 delivers recoverable stable registrations, aliases and explicit replica relationships | Child review; restart, rename, same-name roots, replaced slots, link/separate/conflict and unavailable-source cases | correctness-grade | P02-01; identity design | open | — | Native identity decisions held before issuance |
+| A01-02 | Slice02 delivers recoverable stable registrations, aliases and explicit replica relationships | Child review; restart, rename, same-name roots, replaced slots, link/separate/conflict and unavailable-source cases | correctness-grade | P02-01; identity design | done | [Slice02 CDC verification](slice02-durable-profiles/cdc-verification.md), reproduced | Conservative identity decision and verified registry. Wider native lifecycle claims stay unproven |
 | A01-03 | Slice03 delivers shared explicit resolution, migration and startup chooser | Child review; path/profile/account-slot precedence, duplicate/missing selection, noninteractive errors, cancellation, native chooser | correctness-grade | P02-01; friendly UX | open | — | Approved startup default: reopen the last deliberately selected save |
 | A01-04 | Slice04 delivers usable REPL saves/use and coherent switching | Child review; actual dispatcher/prompt, failure/cancel retention and controlled old-generation event race | correctness-grade | P02-01/P02-23 | open | — | Model/reference/completion/cache/watcher move together |
 | A01-05 | Slice05 delivers same-service MCP inventory/read scope without implicit human selection changes | Child review and equivalent applicable CLI/REPL/MCP fixtures | correctness-grade | P02-01/P02-17 | open | — | No notebook authorship mutation |

@@ -1,6 +1,6 @@
 # Slice02 — Durable profiles and aliases
 
-Version 1.0 · 2026-11-20 · Open. [Arc01](../arc-plan.md) · [Ledger](ledger.md) · Current assignment `cc-prompt.md`.
+Version 1.1 · 2026-11-20 · Independently accepted locally at `a54ad56`. [Arc01](../arc-plan.md) · [Ledger](ledger.md) · Accepted assignment `cc-prompt.md`.
 
 Duncan requested Slice02 and explicitly retained the Arc01 Autonomous Mode arrangement. Sofie acts as CDC on OpenAI GPT-6.2 Sol High and owns verification/planning. CC implements in a separate GPT-6 Luna High context and owns the dedicated source worktree through candidate return. Slice01 was independently accepted at `8f6725b64b36997f7c1a2b14902fa061f3057897`. Use the clean `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory` checkout on `codex/project02-arc01-inventory`; planning lives in the original checkout's separate orphan `planning` worktree at `60564a4` plus the current Slice02 changes. Preserve unrelated Project01 work. Scope includes local commits and independent acceptance. Source external delivery remains separately authorized. This request advances through Slice02.
 
@@ -28,3 +28,7 @@ Review accepts the full ledger on a named clean candidate. Preserve failed attem
 | Assignment | Date | Predecessor | Disposition |
 | --- | --- | --- | --- |
 | `cc-prompt.md` | 2026-11-20 | None | Initial Arc01 Slice02 implementation, dispatched to `/root/cc_inventory` |
+
+## Closure
+
+Eight ledger rows accepted at `a54ad569fa23cce57c277f54b50ad717093e22c1`. See [CC return](closing-report.md), [CDC verification](cdc-verification.md) and [retrospective](cdc-retrospective.md). The committed implementation is on the dedicated local Arc01 source branch. CC addressed review observations before its first candidate handoff. No numbered correction assignment was needed.
