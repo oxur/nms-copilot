@@ -1,10 +1,10 @@
 # Project02 — Your saves and searchable atlas
 
-Version: 2.0 — 2026-10-27. Project: `project02-personal-atlas`.
-Status: reconciled project design; no active implementation arc or issued prompt.
+Version: 2.2 — 2026-11-20. Project: `project02-personal-atlas`.
+Status: active. Duncan authorized Autonomous Mode through Arc01 on 2026-11-20. Slice01 has been dispatched to CC.
 Depends on: accepted Project01 parser, galaxy-qualified model/query/cache and application-coordinator capabilities at the applicable source revision. Blocks: the existing Project03 integration reservation's after-Project02 gate; later projects consume the particular atlas inputs they need. Related: [repository roadmap/backlog](../backlog.md), `project01-mvp`.
 
-Duncan approved splitting the former nine-arc vision into six projects and authorized this reconciliation. This document now defines Project02's bounded delivery. The notebook, traveller cultures, spatial research and exploration tools have retained destinations in the repository backlog; Project03 keeps its integration reservation. Their production delivery or feasibility does not gate Project02 closure. Technical mechanisms remain proposals where stated. This update authorizes planning, not source implementation, research trials, publication or automatic advancement into another project.
+Duncan approved splitting the former nine-arc vision into six projects and authorized this reconciliation. This document now defines Project02's bounded delivery. The notebook, traveller cultures, spatial research and exploration tools have retained destinations in the repository backlog; Project03 keeps its integration reservation. Their production delivery or feasibility does not gate Project02 closure. Technical mechanisms remain proposals where stated. The 2026-10-27 reconciliation authorized planning. Duncan’s 2026-10-28 kickoff now opens Arc01 and its first implementation assignment under the default Two-Contributor Workflow; it does not authorize research trials, publication or automatic advancement into another project.
 
 ## Purpose and finish line
 
@@ -54,7 +54,7 @@ Use direct native interaction with Duncan during friendly-selection delivery, th
 
 ## Six-arc roadmap
 
-No arc directories, slice plans or assignments are opened by this roadmap. Each arc owns usable entrypoints, documentation and validation for its changes. Approximate sizing is 4–8 coherent slices with context/review headroom, not a quota. Unexpected expansion or repeated correction without convergence returns to Duncan for a scope decision; it does not automatically add slices.
+The roadmap itself opened no child assignments. The 2026-10-28 kickoff opens [Arc01](arc01-recognizable-saves/arc-plan.md) and [Slice01](arc01-recognizable-saves/slice01-readable-inventory/slice-plan.md); later arcs remain roadmap-only. Each arc owns usable entrypoints, documentation and validation for its changes. Approximate sizing is 4–8 coherent slices with context/review headroom, not a quota. Unexpected expansion or repeated correction without convergence returns to Duncan for a scope decision; it does not automatically add slices.
 
 | Arc | Useful capability and destination | Required accepted inputs | Exit evidence and stop boundary |
 |---|---|---|---|
@@ -93,7 +93,7 @@ Resolve decisions when their consumer approaches:
 
 | Boundary | Decision / stop condition |
 |---|---|
-| Before Arc01 implementation | Startup preference, final friendly selector grammar, identity evidence/replica-link rules and supported root inventory. Proposed default is reopening the last deliberate selection; user preference remains pending unless separately recorded. Unknown identity is allowed; no online lookup or automatic cross-root merging. |
+| Before Arc01 identity/selection implementation (Slices02/03) | Startup preference, final friendly selector grammar and identity evidence/replica-link rules. Proposed default is reopening the last deliberate selection; user preference remains pending unless separately recorded. Slice01 only inventories the host root or explicit account-container roots; it neither selects nor merges saves. Unknown identity is allowed; no online lookup or automatic cross-root merging. |
 | Before Arc02 consumers | Existing-setting precedence and exact output/statistic flag semantics; B04 invalid-range/overflow policy where consequential. No unrelated config-location/logging migration. |
 | Before Arc03 field/recovery changes | Finite supported field paths/fixtures, missing-state and time semantics, bounded recovery/cancellation rules and B03 failure behavior. |
 | Before Arc04 trial/adoption | Agree question/workload, explicit effort limit, host/target matrix, decision thresholds and stop/fallback conditions. Set archive data layout/default limit before continuous archival; preserve history and visibly pause at the limit. Define cross-process access against the chosen engine. |
@@ -108,7 +108,7 @@ All six current arc capabilities compose into the journeys above; required sourc
 
 Retain supported-target CI, relevant MSRV/feature/package checks, meaningful regression oracles and current-project coverage/documentation decisions. Plan these as behavior lands; final acceptance checks composition and residual gaps. Fixes, evidence limitations and optional improvements receive separate dispositions. Existing B01/B02/B05/B09/B10/B11/NomNom/FTS qualifications stay in the [shared backlog](../backlog.md). B03/B04/B06/B07/B08/B12 are explicitly assigned here. No graph database, save editing, native console-container adapters, cloud account API, OCR or semantic/vector search is included.
 
-This is planning-only work by Sofie. The default Two-Contributor implementation/review separation remains available; no Project02 role/model dispatch or Autonomous endpoint is selected by this amendment. Record the actual contributor arrangement, explicit model/settings and authorized endpoint before Autonomous execution; Project01's closed arc authorization does not automatically carry into Project02. Independent implementation acceptance uses the selected workflow's normal records; project closure needs independent composition and Duncan's acceptance. Publication and external actions retain their separate authority.
+Duncan authorized Autonomous Mode for [Arc01](arc01-recognizable-saves/arc-plan.md) on 2026-11-20. Sofie coordinates and independently reviews on GPT-6.2 Sol High. CC implements on GPT-6 Luna High. The current authority covers local implementation, review, commits and arc closeout. Startup preference remains with Duncan for the later selection slice. Project closure still needs independent composition and Duncan’s acceptance. Publication and external actions retain separate authority.
 
 Use the existing orphan `planning` worktree and `project02-personal-atlas/`. Root `backlog.md` holds cross-project scope/destinations; project records govern Project02 delivery. Keep future design papers in their current historical homes until deliberately maintained; this update creates no later project directories or speculative slice plans.
 
@@ -122,3 +122,7 @@ Use the existing orphan `planning` worktree and `project02-personal-atlas/`. Roo
 - **1.5 — 2026-10-26:** Add Duncan’s notify backend-reconnection transfer in existing Arc02 after friendly Arc01 selection, with future-open P02-24. Bounded recovery/resumption/lifecycle/duplicate correctness is distinct from ordinary replacement recovery and Windows CI. Preserve all23 prior IDs/statuses and existing arc order; no implementation or new arc. Strict-positive2opt proof remains Project01 required work; visualization B11 has no fixed project/deadline.
 
 - **2.0 — 2026-10-27:** Duncan-approved multi-project split, recorded in root backlog, replaces the former nine-arc closure boundary with six capability arcs. Explicit old/new arc map; friendly saves first; retained next-project transfers and allocated B03/B04; finite data/query families and staged decisions. Consume closed Project01 at accepted01b601f, including SaveParser/last/separate MCP/coordinator; no duplicate repair or unresolved-current-CI claim. Seven old ledger criteria move to named future destinations; the remaining/current criteria stay open, with two new arithmetic rows. Later notebook/culture/research/exploration delivery no longer gates Project02. No source work, trial, new arc or contributor assignment.
+
+- **2.1 — 2026-10-28:** Duncan kicks off Project02. Open Arc01 recognizable saves and the first readable-inventory slice/prompt. Record inspected source8ff160b versus accepted Project01 tree/history, default CDC/CC separation, candidate/integration boundaries and pending startup preference. No source edit/dispatch/implementation acceptance; all26 project ledger dispositions unchanged.
+
+- **2.2 — 2026-11-20:** Record Duncan’s Arc01 Autonomous Mode authorization and requested OpenAI models. Keep the project ledger and original Slice01 assignment history intact.

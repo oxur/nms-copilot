@@ -1,0 +1,61 @@
+# Arc01 — Recognizable saves and safe selection
+
+Version: 1.1 — 2026-11-20. Status: active; Autonomous Mode authorized for Arc01. Slice01 is assigned to CC.
+Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
+
+## Capability and first useful result
+
+Duncan's kickoff authorizes opening the FIRST capability arc in the reconciled six-arc project. Make the household's saves recognizable, selectable and safely switchable across CLI, REPL and MCP, without a catalog. First deliver a readable, read-only `nms saves` inventory, including malformed/unavailable sources rather than abandoning the whole list. Then add durable identity/aliases, explicit shared resolution, a native chooser and coherent session switching. Each increment includes its user documentation and behavior checks.
+
+## Baseline and delivery ownership
+
+Inspected source checkout: `/Users/oubiwann/lab/oxur/nms-copilot`, clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`, branch `codex/watcher-warning-determinism`. Planning baseline: `28dc43e68b5aad8265ec2ad08fe54c9a13447e8a`, orphan `planning` worktree. An unrelated untracked Project01 Slice49 directory exists; preserve it.
+
+Accepted Project01 revision `01b601f49253987b1b9c596ad0fb1e01cb757dda` is NOT an ancestor of this checkout. Its corresponding map repair is present as `9b1363f`; the actual tree comparison differs only in later user documentation and the watcher warning/test correction. The first-slice parser/locator/CLI inputs are unchanged by that diff. This is source inspection, not a fresh Project01 test pass. Local `main` is `57da638`; do not reset to it or infer remote integration from it. No network state was checked.
+
+Implement on a dedicated `codex/project02-arc01-inventory` branch from the inspected source after checking checkout ownership and drift. Source delivery initially promises a reviewable candidate. CDC owns independent review and later integration coordination with Duncan; merge/rebase/publication authority remains separate. Any eventual PR targets `main`, with repository rebase-only policy. No source branch was created by this planning kickoff.
+
+## Autonomous execution
+
+Duncan authorized Autonomous Mode on 2026-11-20 for Project02 Arc01, through its independent composition review and retrospective. Two contributors: Sofie (CDC) coordinates, reviews CC work independently and owns the planning tree/index. CC implements and runs checks on the dedicated source branch and owns its source tree/index while assigned. Require `cdc-verification.md` and `cdc-retrospective.md` at slice close. The arc retains the native chooser/switch witness and a fresh independent or Duncan-attributed composition check. Later arcs require separate scope authority.
+
+| Role | Approved model settings | Runtime evidence |
+|---|---|---|
+| CDC, this Codex chat | OpenAI GPT-6.2 Sol, High | Active turn context reports `gpt-6.2-sol`, `high`. |
+| CC, implementation contributor | OpenAI GPT-6 Luna, High | Codex accepted explicit `gpt-6-luna`, `high` dispatch to `/root/cc_inventory`. Separate backend identity is unreported. |
+
+Current assignment: [Slice01 Autonomous handoff](slice01-readable-inventory/cc-prompt-iteration01.md), which carries forward the preserved initial inventory contract. Source preflight on 2026-11-20 confirmed the clean `8ff160b` checkout and a cached remote counterpart with an identical tree. Current local and cached remote `main` are `57da638`. Target source branch remains `codex/project02-arc01-inventory`. Dedicated source checkout: `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory`, created clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`. The first sandboxed branch creation was denied for the Git ref lock; the approved scoped retry succeeded. Planning remains in the existing orphan `planning` worktree at `28dc43e` plus local Project02 planning changes. Preserve Project01 Slice49. Local commits are in scope. Push, PR, merge, publication and hosted CI effects require separate authorization. Startup preference stays pending for Slice03 and does not hold Slice01.
+
+
+## Slice breakdown
+
+| Slice | Usable increment | Inputs and stop boundary |
+|---|---|---|
+| 01 — [Readable inventory](slice01-readable-inventory/slice-plan.md) | Shared bounded file inventory plus `nms saves`, details and JSON across explicit roots; names, context, last-recorded platform, file state and pairing are visible | Existing checked parser/locator. No registry, persistent IDs, merging or selection changes. |
+| 02 — Durable profiles and aliases | Register roots/accounts/physical replicas; stable local save IDs; aliases and explicit link/separate operations through CLI; retain unavailable registrations | Accepted Slice01; settle native-ID representation/path support and replica rules before issuing. Lock/atomic-replace/restart/error checks land here. No inference from shared names/UID alone. |
+| 03 — Shared selection and native startup | Exact path/profile/account-slot resolution, deliberate remembered selection, legacy migration, chooser/cancel and named status across save-consuming CLI/startup entrypoints | Accepted registry and Duncan's startup choice. Freeze clap grammar and precedence before issuing. Real native chooser with Duncan belongs here, not only final acceptance. |
+| 04 — Safe REPL switching | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
+| 05 — Scoped MCP and arc composition | MCP inventory/explicit read scope through the same service; four-save cross-interface journey, migration/registry contention/recovery and native switch witness | Accepted relevant child capabilities. No implicit mutation of human selection, journal authorship or catalog requirement. This slice includes remaining product wiring, not an evidence-only substitute. |
+
+Only Slice01 has an open set. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
+
+## Decisions and held work
+
+- **Binding now:** preserve exact physical `--save` behavior; inventory reads supported synced `save.hg`/numbered files, never native console containers. No online identity lookup, automatic cross-root merge or claim attribution from record popularity. Inventory labels are not persistent IDs.
+- **Binding Slice01:** `nms saves [--root PATH ...] [--details] [--json]`; no new friendly selection flags yet. Explicit roots contain account directories; default remains the existing host root. The current slice's complete behavior is in its preserved prompt.
+- **Pending Duncan:** startup preference. CDC asked whether to reopen the last deliberate selection (recommended), always show the chooser, or choose newest. No answer recorded at kickoff. Slice01 does not select anything and can proceed; dependent startup work stays held.
+- **Before Slice02/03 issuance:** freeze native-ID field/representation evidence, root registration identity, copy/slot-reuse/conflict/link rules, final friendly grammar and exact legacy migration behavior. Existing design papers are proposals where labelled; do not ask CC to invent the missing policy.
+- **Retained:** supported Linux/macOS/Windows populations and Rust 1.91 MSRV, existing logging/config location, graph/cache/parser/coordinator contracts. B03 remains assigned to Arc03; incidental decoder bounds work here does not accept that project criterion without its dedicated proof.
+- No research trial is commissioned. Source inspection needed to author/execute this assignment is ordinary implementation work. A new field-stability inquiry requires agreed usefulness, applicability, budget and stop conditions.
+
+## Acceptance and evidence
+
+The arc ledger covers closed children AND composition: four saves across two accounts; missing/duplicate/non-ASCII labels; conflicts, copied/synced roots and unavailable sources; all save-consuming entrypoints; failed migration/lock/replacement; watcher race and scoped MCP; actual native chooser/switch. Preserve source game bytes. Later project rows for Chili/history/attribution stay open until their consumers land.
+
+Each child runs format, lint, then relevant behavior checks and records actual coverage/limits. Whole supported-target and project gates remain required; a local inventory pass cannot establish Windows/native chooser/whole-arc acceptance. There are no close/verification records at kickoff because nothing has been implemented or independently reviewed.
+
+## Version History
+
+- **1.0 — 2026-10-28:** Duncan kicks off Project02. Open the first capability arc and first implementation assignment under the existing layout; record source-history drift, default contributor separation and pending startup preference. No source edit, research trial, dispatch, commit, push or implementation acceptance.
+
+- **1.1 — 2026-11-20:** Record Duncan’s Autonomous Mode authorization and role models. Preserve the original Slice01 prompt and issue a successor to carry the same implementation under the new execution authority.
