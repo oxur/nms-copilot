@@ -1,6 +1,6 @@
 # Slice01 — Readable save inventory
 
-Version: 1.1 — 2026-11-20. Status: open, assigned to `/root/cc_inventory`. Parent: [Arc01](../arc-plan.md); acceptance: [ledger](ledger.md). Current assignment: `cc-prompt-iteration01.md`.
+Version: 1.2 — 2026-11-20. Status: independently accepted locally at `8f6725b`. Parent: [Arc01](../arc-plan.md); acceptance: [ledger](ledger.md). Final assignment: `cc-prompt-iteration02.md`.
 
 ## Goal, scope and delivery
 
@@ -38,3 +38,8 @@ Readiness: ready for this inventory assignment; startup/replica identity decisio
 |---|---|---|---|
 | cc-prompt.md | 2026-10-28 | None | Initial readable-inventory implementation; issued to Duncan for relay, never executed or dispatched and superseded for assignment authority |
 | cc-prompt-iteration01.md | 2026-11-20 | cc-prompt.md | Autonomous Mode handoff for the same inventory contract. Dispatched to `/root/cc_inventory` with a clean dedicated checkout. The earlier assignment never ran, so no executed refinement is charged. |
+| cc-prompt-iteration02.md | 2026-11-20 | cc-prompt-iteration01.md | Correct the discrepancy between locator ordering and metadata observed after enumeration in `61ea35d`. First executed refinement, independently accepted. |
+
+## Closure
+
+Seven ledger rows accepted at `8f6725b64b36997f7c1a2b14902fa061f3057897`. See [CDC verification](cdc-verification.md) and the [retrospective](cdc-retrospective.md). The earlier `61ea35d` candidate and correction preserve their own evidence. Actual refinement count: one. This is a local candidate on the dedicated Arc01 branch.

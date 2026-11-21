@@ -1,6 +1,6 @@
 # Project02 — Your saves and searchable atlas
 
-Status: **Arc01 active in Autonomous Mode**, 2026-11-20. [Arc01](arc01-recognizable-saves/arc-plan.md) records the approved endpoint and roles. The first [CC assignment](arc01-recognizable-saves/slice01-readable-inventory/cc-prompt-iteration01.md) was dispatched to CC on GPT-6 Luna High.
+Status: **Arc01 active in Autonomous Mode**, 2026-11-20. Slice01’s [readable save inventory](arc01-recognizable-saves/slice01-readable-inventory/cdc-verification.md) is independently accepted on the local Arc01 branch. [Arc01](arc01-recognizable-saves/arc-plan.md) records the authorized endpoint and the remaining work.
 
 Start with the [current project plan](project-plan.md) and [current acceptance ledger](ledger.md), then the [save/account experience](artifacts/save-account-ux.md) and [current architecture](design.md). The [repository roadmap/backlog](../backlog.md) records the approved six-project grouping and future wishes.
 
@@ -14,4 +14,4 @@ The ledger accounts for all24 pre-split IDs and two allocated arithmetic correct
 
 Planning stays in the existing orphan `planning` worktree under `project02-personal-atlas/`. Use the root backlog for cross-project scope and project/arc/slice plans for actual delivery. Detail only the next agreed arc/slice near execution. Integration, supported release evidence and separately authorized publication remain distinct.
 
-Current assignment (relative to this project): `arc01-recognizable-saves/slice01-readable-inventory/cc-prompt-iteration01.md`. The first useful result is named, read-only CLI inventory; registry, chooser, safe REPL switching and scoped MCP follow within Arc01. Duncan selected reopening the last deliberately selected save as the startup default for Slice03.
+The first useful result is named, read-only CLI inventory. Durable profiles and aliases, chooser, safe REPL switching and scoped MCP follow within Arc01. Duncan selected reopening the last deliberately selected save as the startup default for Slice03.

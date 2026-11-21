@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.1 — 2026-11-20. Status: active; Autonomous Mode authorized for Arc01. Slice01 is assigned to CC.
+Version: 1.2 — 2026-11-20. Status: active in Autonomous Mode. Slice01 independently accepted locally.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -24,7 +24,7 @@ Duncan authorized Autonomous Mode on 2026-11-20 for Project02 Arc01, through its
 | CDC, this Codex chat | OpenAI GPT-6.2 Sol, High | Active turn context reports `gpt-6.2-sol`, `high`. |
 | CC, implementation contributor | OpenAI GPT-6 Luna, High | Codex accepted explicit `gpt-6-luna`, `high` dispatch to `/root/cc_inventory`. Separate backend identity is unreported. |
 
-Current assignment: [Slice01 Autonomous handoff](slice01-readable-inventory/cc-prompt-iteration01.md), which carries forward the preserved initial inventory contract. Source preflight on 2026-11-20 confirmed the clean `8ff160b` checkout and a cached remote counterpart with an identical tree. Current local and cached remote `main` are `57da638`. Target source branch remains `codex/project02-arc01-inventory`. Dedicated source checkout: `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory`, created clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`. The first sandboxed branch creation was denied for the Git ref lock; the approved scoped retry succeeded. Planning remains in the existing orphan `planning` worktree at `28dc43e` plus local Project02 planning changes. Preserve Project01 Slice49. Local commits are in scope. Push, PR, merge, publication and hosted CI effects require separate authorization. Duncan’s startup choice is recorded below for Slice03.
+Completed assignment: [Slice01 correction](slice01-readable-inventory/cc-prompt-iteration02.md), independently accepted at `8f6725b`. [Slice01 verification](slice01-readable-inventory/cdc-verification.md) records the first inventory gate. Source preflight on 2026-11-20 confirmed the clean `8ff160b` checkout and a cached remote counterpart with an identical tree. Current local and cached remote `main` are `57da638`. Target source branch remains `codex/project02-arc01-inventory`. Dedicated source checkout: `/Users/oubiwann/lab/oxur/nms-copilot/.worktrees/project02-arc01-inventory`, created clean at `8ff160bd4054612f8f72c99dc980ae29fc0232c4`. The first sandboxed branch creation was denied for the Git ref lock; the approved scoped retry succeeded. Planning remains in the existing orphan `planning` worktree at `28dc43e` plus local Project02 planning changes. Preserve Project01 Slice49. Local commits are in scope. Push, PR, merge, publication and hosted CI effects require separate authorization. Duncan’s startup choice is recorded below for Slice03.
 
 
 ## Slice breakdown
@@ -37,7 +37,7 @@ Current assignment: [Slice01 Autonomous handoff](slice01-readable-inventory/cc-p
 | 04 — Safe REPL switching | REPL `saves`/`use` with complete candidate-session construction; atomic model/reference/completion/cache/watcher generation handover | Accepted selection and current coordinator; failed/cancelled switch preserves prior session and late old events cannot overwrite it. Reset and explain save-dependent filters. |
 | 05 — Scoped MCP and arc composition | MCP inventory/explicit read scope through the same service; four-save cross-interface journey, migration/registry contention/recovery and native switch witness | Accepted relevant child capabilities. No implicit mutation of human selection, journal authorship or catalog requirement. This slice includes remaining product wiring, not an evidence-only substitute. |
 
-Only Slice01 has an open set. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
+Slice01 has the first accepted work packet. Slice02 is the next planned increment; freeze the native-ID representation and replica-link rules before issuing implementation. Later names and boundaries are a roadmap; detail them near execution with context/iteration headroom. If they do not fit, propose a traceable re-slice rather than silently adding work. All arc obligations remain in [the ledger](ledger.md).
 
 ## Decisions and held work
 
@@ -59,3 +59,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.0 — 2026-10-28:** Duncan kicks off Project02. Open the first capability arc and first implementation assignment under the existing layout; record source-history drift, default contributor separation and pending startup preference. No source edit, research trial, dispatch, commit, push or implementation acceptance.
 
 - **1.1 — 2026-11-20:** Record Duncan’s Autonomous Mode authorization and role models. Preserve the original Slice01 prompt and issue a successor to carry the same implementation under the new execution authority.
+
+- **1.2 — 2026-11-20:** Accept Slice01 at `8f6725b`. The follow-up made preferred-file ordering consistent with the reported metadata during a concurrent save. The approved native-capable workspace replay passed. Arc composition, remaining slices and their gates stay open.

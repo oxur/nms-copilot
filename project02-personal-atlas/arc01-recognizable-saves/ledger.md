@@ -1,10 +1,10 @@
 # Arc01 acceptance ledger
 
-Version: 1.0 — 2026-10-28. All rows open. Parent: P02-01, Arc01 portion of P02-23; preserve scope foundations for P02-08/11/17/18.
+Version: 1.1 — 2026-11-20. Slice01 accepted; seven arc rows remain open. Parent: P02-01, Arc01 portion of P02-23; preserve scope foundations for P02-08/11/17/18.
 
 | ID | Criterion | Verify | Significance | Origin | Status | Evidence | Notes |
 |---|---|---|---|---|---|---|---|
-| A01-01 | Slice01 delivers bounded readable inventory through the actual CLI and shared library | Independent child review and positive/partial/error JSON/human consumer checks | correctness-grade | First useful increment | open | — | No selection or identity-merging claim |
+| A01-01 | Slice01 delivers bounded readable inventory through the actual CLI and shared library | Independent child review and positive/partial/error JSON/human consumer checks | correctness-grade | First useful increment | done | [Slice01 CDC verification](slice01-readable-inventory/cdc-verification.md), reproduced | No selection or identity-merging claim |
 | A01-02 | Slice02 delivers recoverable stable registrations, aliases and explicit replica relationships | Child review; restart, rename, same-name roots, replaced slots, link/separate/conflict and unavailable-source cases | correctness-grade | P02-01; identity design | open | — | Native identity decisions held before issuance |
 | A01-03 | Slice03 delivers shared explicit resolution, migration and startup chooser | Child review; path/profile/account-slot precedence, duplicate/missing selection, noninteractive errors, cancellation, native chooser | correctness-grade | P02-01; friendly UX | open | — | Approved startup default: reopen the last deliberately selected save |
 | A01-04 | Slice04 delivers usable REPL saves/use and coherent switching | Child review; actual dispatcher/prompt, failure/cancel retention and controlled old-generation event race | correctness-grade | P02-01/P02-23 | open | — | Model/reference/completion/cache/watcher move together |
