@@ -1,7 +1,7 @@
 # Project02 — Your saves and searchable atlas
 
-Version: 2.2 — 2026-11-20. Project: `project02-personal-atlas`.
-Status: active. Duncan authorized Autonomous Mode through Arc01 on 2026-11-20. Slice01 readable inventory was independently accepted at `8f6725b`, and Slice02 durable profiles and aliases at local `a54ad56`. Arc composition remains open.
+Version: 2.3 — 2026-11-21. Project: `project02-personal-atlas`.
+Status: active. All five Arc01 slices are independently verified in the local composition `41d4abf`. The joint household chooser/switch and hosted checks remain open under the Arc01 ledger.
 Depends on: accepted Project01 parser, galaxy-qualified model/query/cache and application-coordinator capabilities at the applicable source revision. Blocks: the existing Project03 integration reservation's after-Project02 gate; later projects consume the particular atlas inputs they need. Related: [repository roadmap/backlog](../backlog.md), `project01-mvp`.
 
 Duncan approved splitting the former nine-arc vision into six projects and authorized this reconciliation. This document now defines Project02's bounded delivery. The notebook, traveller cultures, spatial research and exploration tools have retained destinations in the repository backlog; Project03 keeps its integration reservation. Their production delivery or feasibility does not gate Project02 closure. Technical mechanisms remain proposals where stated. The 2026-10-27 reconciliation authorized planning. Duncan’s 2026-10-28 kickoff now opens Arc01 and its first implementation assignment under the default Two-Contributor Workflow; it does not authorize research trials, publication or automatic advancement into another project.
@@ -126,3 +126,5 @@ Use the existing orphan `planning` worktree and `project02-personal-atlas/`. Roo
 - **2.1 — 2026-10-28:** Duncan kicks off Project02. Open Arc01 recognizable saves and the first readable-inventory slice/prompt. Record inspected source8ff160b versus accepted Project01 tree/history, default CDC/CC separation, candidate/integration boundaries and pending startup preference. No source edit/dispatch/implementation acceptance; all26 project ledger dispositions unchanged.
 
 - **2.2 — 2026-11-20:** Record Duncan’s Arc01 Autonomous Mode authorization and requested OpenAI models. Keep the project ledger and original Slice01 assignment history intact.
+
+- **2.3 — 2026-11-21:** Record the [independently verified local Arc01 composition](arc01-recognizable-saves/closing-report.md#verified-local-candidate) at `41d4abf`. The household and hosted Arc01 obligations stay open. Later arc scope and project acceptance remain as recorded.

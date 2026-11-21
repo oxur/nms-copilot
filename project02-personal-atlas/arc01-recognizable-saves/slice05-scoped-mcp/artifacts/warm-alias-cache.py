@@ -4,9 +4,10 @@ import json
 import os
 import signal
 import tempfile
+import time
 
 from scope import Fixture, Session, marker, payload
-from watch_identity import active_x
+from watch_identity import active_x, wait_x, watch_config
 
 
 def check_startup(fixture, selected, *, cached, position, active):
@@ -67,6 +68,35 @@ def restart(fixture, *, configured, parent_alias, expect_disagreement):
     print(f'{route}: warm restart voxel {warm_b}, cold restart voxel 202.')
 
 
+def live_cache(fixture):
+    watch_config(fixture)
+    alias = fixture.home / 'Watched cached alias.hg'
+    alias.symlink_to(fixture.a)
+    client = Session(fixture, '--save', str(alias), cache=True)
+    try:
+        assert active_x(client) == 101
+        [a_cache] = fixture.app.rglob('*.rkyv')
+        initial = a_cache.read_bytes()
+        replacement = fixture.home / 'Retargeted cached alias.hg'
+        replacement.symlink_to(fixture.b)
+        replacement.replace(alias)
+        marker(fixture.a, 'Loaded slot', 1793, 121, 0, 'A Updated Base', 1700000083)
+        sources = fixture.snapshot()
+        wait_x(client, 121)
+        deadline = time.monotonic() + 6
+        while a_cache.read_bytes() == initial and time.monotonic() < deadline:
+            time.sleep(0.08)
+        updated = a_cache.read_bytes()
+        assert updated != initial and list(fixture.app.rglob('*.rkyv')) == [a_cache]
+    finally:
+        client.close()
+
+    check_startup(fixture, alias, cached=True, position=202, active=['Galactic Second'])
+    assert len(list(fixture.app.rglob('*.rkyv'))) == 2 and a_cache.read_bytes() == updated
+    assert not fixture.registry.exists() and fixture.snapshot() == sources
+    print('PASS: the old watcher refreshes only A’s cache, and the next startup uses B')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expect-disagreement', action='store_true')
@@ -76,3 +106,6 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory(prefix='nms-arc-warm-alias.') as path:
             restart(Fixture(path, conventional=True), configured=configured, parent_alias=configured,
                     expect_disagreement=options.expect_disagreement)
+    if not options.expect_disagreement:
+        with tempfile.TemporaryDirectory(prefix='nms-arc-live-alias-cache.') as path:
+            live_cache(Fixture(path, conventional=True))

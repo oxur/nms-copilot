@@ -25,3 +25,7 @@ The native replay artifacts use a disposable HOME, an actual PTY/MCP transport a
 ## Disposition
 
 All seven Slice04 rows independently pass on the local candidate. Startup and explicit switching use cache namespaces tied to registered replica plus physical file. Old events stay with their retired source and cancelled/failed preparation leaves the previous session usable. The next assignment gives MCP read-only explicit scope without changing the active selection. Arc composition and hosted/household gates retain their own verification requirements.
+
+## Corrected composition
+
+The reopened criteria SW-04, SW-05, SW-06 are independently verified on local composition `41d4abfbca9f838d7faf2e397ed84f2d277bf8e2`. The [Arc01 report](../closing-report.md#verified-local-candidate) carries the exact source pins, process replays, fault injection and native suite counts. The prior receipts above remain evidence for their own revisions.

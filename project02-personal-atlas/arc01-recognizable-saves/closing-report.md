@@ -2,9 +2,9 @@
 
 ## Verdict
 
-Independent review returned the initial composition for four corrections. Later candidates passed the checked selector, durable live switch and in-session symlink retarget controls. An aliased warm-restart cache mismatch still requires correction. Household and hosted gates remain open.
+The final local composition `41d4abf` passed independent review and native validation. The household chooser and switch witness and hosted platform matrix remain open.
 
-The capability is recognizable saves and safe selection across the one-shot CLI, native REPL and MCP. The local candidate includes durable identity/aliases, deliberate startup and migration, an active-session switch, and isolated read-only MCP scopes. Local source `1331141b0c99d4caa751f8f60f432fa65fd08863` on `codex/project02-arc01-inventory` and local integration `7fbbe494486eb3de3559139bc2a90589101e1c22` on `codex/project02-arc01` are separate receipts. The integration base is `57da638330749ccbc88597da2b476c0962fda5a0`.
+The capability is recognizable saves and safe selection across the one-shot CLI, native REPL and MCP. It includes durable identities and aliases, deliberate startup and migration, active-session switching, and read-only MCP queries scoped to a separate save. The first composition used source `1331141b0c99d4caa751f8f60f432fa65fd08863` and integration `7fbbe494486eb3de3559139bc2a90589101e1c22`. The final [verified local candidate](#verified-local-candidate) has its own pins and evidence below.
 
 ## Slice walk
 
@@ -49,6 +49,25 @@ The first correction composition's native arm64 macOS Rust 1.99.1 rerun passed 5
 Source `8c722a338e778268cc35d2571c4ddc4b5e9dab1b` was composed as `17e9eb63757831e6451c2f3de6eddbcbe7a30452`, tree `029f9fed39c48fe63c73064716abaf249d6bebee`. CDC and `arc_review` confirmed nine equivalent patches, zero merges and both parsed co-author trailers on all nine commits. Native Rust 1.91.0, format, lint and 23 planning tooling fixtures passed. Exact-process replay passed both new live retarget controls. With watching off, A's voxel 101 and active row agreed. With watching on, the next A write advanced the same active model to voxel 121 despite the alias and a separate write to B at voxel 222. The archived preceding binary previously followed B in this second control. Both qualified source paths stayed private on the wire. The all-feature workspace run stopped with one MCP fixture failure. That fixture provided the uncanonicalized macOS temporary path to an API whose caller now supplies the pinned physical path; the next correction also fixes its fixture input.
 
 **Returned for aliased warm startup.** Independent review found that all in-session controls could pass while restarting against a retargeted alias loads the cache for the former physical save. CDC's [warm-start replay](slice05-scoped-mcp/artifacts/warm-alias-cache.py) reproduced A at voxel 101 on warm restart and B at 202 cold, for both the default file alias and a configured cache with a directory alias to a same-tail target. The [cache assignment](slice05-scoped-mcp/cc-prompt-iteration04.md) pins cache reuse to the same physical identity as the model and watcher.
+
+## Verified local candidate
+
+| Role | Exact revision |
+|---|---|
+| Reviewed source | `e2acd496fe916670af7a7c433cbd5524bf238ab0` on `codex/project02-arc01-inventory` |
+| Local integration | `41d4abfbca9f838d7faf2e397ed84f2d277bf8e2` on `codex/project02-arc01-candidate-v3` |
+| Local integration tree | `31421a3d7ca54263709adcdc5b6c53b603b1d7f7` |
+| Verified upstream main | `57da638330749ccbc88597da2b476c0962fda5a0` |
+
+The eleven source patches have identical stable patch IDs after replay on main. The integration has zero merge commits and two early trailer-only formatting repairs. Git parses both co-authors in all eleven commits. The reviewed implementation tree, Cargo manifest and lockfile, and user documentation match the integrated equivalents. The earlier candidates remain available for the negative replays.
+
+- The native rename, alias collision, unavailable duplicate, unreadable input and immediate conflict controls agree across CLI, REPL and MCP. The exact replica ID and the original wire payload privacy checks still pass. The four-save, copied-root, scoped read and same-endpoint switch groups pass.
+- Conventional direct, symlink and older autosave opens mark the corresponding row. A checked exact file outside the inventory remains unlisted. A live alias retarget preserves the originally loaded model and inventory row, and the watcher tracks that physical file. Warm restarts and cold starts both load the newly selected target, including a configured cache anchor and two physical paths with identical account-directory name and filename. A stable alias reuses its cache. `--no-cache` leaves cache files unchanged.
+- Darwin's injected post-rename directory-sync failure keeps the reopened CLI and live MCP on B at voxel 202 and warns about durability. Pre-replace and migration failures still leave the original state usable. Synthetic game files and original configuration bytes were preserved except for explicit inputs changed by the fixture. The controlled old-generation emission is cancelled before transport handoff. Messages already accepted by the transport can arrive afterward.
+- Local arm64 macOS, Rust 1.99.1. Format and lint passed. Planning tool fixtures passed 23/23. Locked offline all-feature workspace tests passed 1338 in 55 suites, with zero failures and zero ignored. Copilot without the default HTTP feature passed 322 in 13 suites, with zero failures and zero ignored. The tested composition `ce8a743` also passed the local Rust 1.91.0 locked all-targets, all-features check. A subsequent one-sentence guide clarification preserves its runtime, tests, and Cargo inputs byte-for-byte.
+- The separate `arc_review` context independently matched the Git revisions and replayed the active-source, warm-cache and durability fault controls on the fingerprinted exact source build. Its local verdict accepts the correction scope. The household and hosted results are external acceptance evidence.
+
+The isolated restricted MCP run timed out in the watcher lifecycle test. The same test passed in the approved full native workspace run. The canonical-path unit fixture that failed on the preceding source also passed, as did the held-emission and configured alias-cache regressions.
 
 ## Remaining arc and project dispositions
 

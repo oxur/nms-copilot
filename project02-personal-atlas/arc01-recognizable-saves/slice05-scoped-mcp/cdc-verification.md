@@ -19,3 +19,7 @@ Run `python3 <this-slice>/artifacts/scope.py` from the source checkout with the 
 ## Disposition
 
 Local Slice05 evidence supports the scoped inventory and query capability. Local integration, the independent arc review and remaining household/hosted gates are recorded in the [arc assembly](../closing-report.md).
+
+## Corrected composition
+
+The reopened criteria MCP-01, MCP-02 are independently verified on local composition `41d4abfbca9f838d7faf2e397ed84f2d277bf8e2`. The [Arc01 report](../closing-report.md#verified-local-candidate) carries the exact source pins, process replays, fault injection and native suite counts. The prior receipts above remain evidence for their own revisions.

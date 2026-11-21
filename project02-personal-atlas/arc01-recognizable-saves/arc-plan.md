@@ -1,6 +1,6 @@
 # Arc01 — Recognizable saves and safe selection
 
-Version: 1.11 — 2026-11-21. Status: native retarget controls passed. The aliased warm-start cache correction is open.
+Version: 1.12 — 2026-11-21. Status: independently verified local composition `41d4abf`. The household witness and hosted matrix remain open.
 Project: [Project02](../project-plan.md). Depends on: accepted parser and application/session boundaries. Blocks: observation/atlas identity consumers. Related: [save/account experience](../artifacts/save-account-ux.md).
 
 ## Capability and first useful result
@@ -79,3 +79,5 @@ Each child runs format, lint, then relevant behavior checks and records actual c
 - **1.10 — 2026-11-21:** Compose the first correction at `5c0c1da`. Independent replay confirms live-name resolution, fresh conflicts and a coherent live/reopened selection after directory-sync failure. The same review reproduces an active path alias retargeting mismatch. Open the narrow [physical source correction](slice05-scoped-mcp/cc-prompt-iteration03.md) and retain the earlier equivalent compositions and positive and negative receipts.
 
 - **1.11 — 2026-11-21:** At `17e9eb6`, independent retarget controls pass both with and without the watcher. A warm restart still reuses the previous alias target's atlas while marking the newly resolved save active. Open the [aliased cache correction](slice05-scoped-mcp/cc-prompt-iteration04.md) with warm/cold and same-filename controls.
+
+- **1.12 — 2026-11-21:** Accept the corrected local composition at `41d4abf`. Native replays verify that aliased cold and warm startup, inventory, and watcher all refer to the same physical save. Preserve the previous positive and negative receipts. The [verified composition](closing-report.md#verified-local-candidate) records the exact Rust, fixture and independent review evidence. A01-06 and A01-08 await their remaining witnesses.
