@@ -140,7 +140,9 @@ nms info                              # save overview, player location, discover
 nms show system 369                   # system details + all planets
 nms show base "Acadia National Park"  # base details with portal glyphs
 nms stats --biomes                    # biome distribution table
-nms saves                             # list all save slots
+nms saves                             # read save names and slot metadata
+nms saves --details                   # include physical paths and both files
+nms saves --root /path/to/NMS --json   # scan an explicit account-container root
 ```
 
 ### Coordinate Conversion
@@ -194,7 +196,7 @@ Add the `source` line to `~/.bashrc` to load it in future sessions. For other sh
 
 ### Multi-Save Support
 
-`nms saves` lists discovered accounts and their manual/auto save files. `--slot` chooses the newest file in that slot from the first name-sorted account; an explicit `--save` path takes precedence.
+`nms saves` reads a bounded, read-only inventory of save names, context, last-recorded platform, file update times, and manual/auto status. Repeat `--root PATH` to inventory account-container directories; without it, the command uses the existing host save root. `--details` shows paths, both physical versions and diagnostics. `--json` emits the schema-versioned report. A malformed newest file stays visibly failed; its older partner's metadata is not substituted. `--slot` behavior for other save-backed commands is unchanged. See [save inventory output and JSON](docs/saves.md).
 
 ```bash
 nms info --slot 3                   # use save slot 3 instead of most recent

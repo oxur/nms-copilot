@@ -690,135 +690,6 @@ fn assert_stats(output: &Output, is_a: bool) {
     assert_eq!(key_value(&text, "Bases").as_deref(), Some("1"));
 }
 
-fn save_sections(text: &str) -> BTreeMap<String, Vec<Vec<String>>> {
-    let mut sections = BTreeMap::new();
-    let mut current = String::new();
-    for line in text.lines() {
-        if let Some(name) = line.strip_prefix("Account: ") {
-            current = name.to_owned();
-            sections.entry(current.clone()).or_insert_with(Vec::new);
-        } else if let Some(row) = table_cells(line)
-            && row.iter().any(|cell| !cell.is_empty())
-            && !current.is_empty()
-        {
-            sections
-                .entry(current.clone())
-                .or_insert_with(Vec::new)
-                .push(row);
-        }
-    }
-    sections
-}
-
-fn o4_listing_matches(text: &str) -> bool {
-    let headings = [
-        "Account: DefaultUser (GOG)",
-        "Account: st_123 (Steam (123))",
-        "Account: zz_empty (Unknown (zz_empty))",
-    ];
-    let clean = clean_text(text.as_bytes());
-    let actual_headings: Vec<_> = clean
-        .lines()
-        .filter_map(|line| line.strip_prefix("Account: "))
-        .map(|name| format!("Account: {name}"))
-        .collect();
-    if actual_headings != headings {
-        return false;
-    }
-    let sections = save_sections(&clean);
-    let expected = BTreeMap::from([
-        (
-            "DefaultUser (GOG)".to_owned(),
-            vec![
-                vec!["SAVE".into(), "SLOTS".into(), "".into(), "".into()],
-                vec![
-                    "Number".into(),
-                    "Manual".into(),
-                    "Auto".into(),
-                    "Most Recent".into(),
-                ],
-                vec![
-                    "1".into(),
-                    "yes".into(),
-                    "yes".into(),
-                    "Auto (just now)".into(),
-                ],
-                vec![
-                    "2".into(),
-                    "yes".into(),
-                    "yes".into(),
-                    "Manual (just now)".into(),
-                ],
-                vec![
-                    "15".into(),
-                    "yes".into(),
-                    "yes".into(),
-                    "Manual (just now)".into(),
-                ],
-                vec!["Total:".into(), "3 Slots".into(), "".into(), "".into()],
-            ],
-        ),
-        (
-            "st_123 (Steam (123))".to_owned(),
-            vec![
-                vec!["SAVE".into(), "SLOTS".into(), "".into(), "".into()],
-                vec![
-                    "Number".into(),
-                    "Manual".into(),
-                    "Auto".into(),
-                    "Most Recent".into(),
-                ],
-                vec![
-                    "1".into(),
-                    "yes".into(),
-                    "-".into(),
-                    "Manual (just now)".into(),
-                ],
-                vec!["Total:".into(), "1 Slots".into(), "".into(), "".into()],
-            ],
-        ),
-        ("zz_empty (Unknown (zz_empty))".to_owned(), Vec::new()),
-    ]);
-    sections == expected && clean.contains("No save files found.")
-}
-
-fn drop_default_slot15(text: &str) -> String {
-    let mut current = String::new();
-    clean_text(text.as_bytes())
-        .lines()
-        .filter_map(|line| {
-            if let Some(name) = line.strip_prefix("Account: ") {
-                current = name.to_owned();
-            }
-            let remove = current == "DefaultUser (GOG)"
-                && table_cells(line)
-                    .is_some_and(|row| row.first().is_some_and(|cell| cell == "15"));
-            (!remove).then_some(line.to_owned())
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn swap_slot1_recent(text: &str) -> String {
-    let mut current = String::new();
-    clean_text(text.as_bytes())
-        .lines()
-        .map(|line| {
-            if let Some(name) = line.strip_prefix("Account: ") {
-                current = name.to_owned();
-            }
-            if current == "DefaultUser (GOG)"
-                && table_cells(line).is_some_and(|row| row.first().is_some_and(|cell| cell == "1"))
-            {
-                line.replacen("Auto (just now)", "Manual (just now)", 1)
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[test]
 fn test_actual_cli_routes_select_literal_save_rows_for_all_ten_save_backed_commands() {
     let cases = [
@@ -1038,42 +909,39 @@ fn test_actual_cli_flag_positions_explicit_file_and_slot_errors_are_distinguisha
 fn test_saves_command_reports_exact_accounts_slots_and_recent_types() {
     let fixture = Fixture::new();
     install_o4_saves(&fixture);
-    let output = fixture.run(&os_args(&["saves"]));
+    let root = fixture.save_root();
+    let output = fixture.run(&["saves".into(), "--root".into(), root.as_os_str().to_owned()]);
     assert!(output.status.success(), "{}", clean_text(&output.stderr));
     assert!(output.stderr.is_empty());
     let text = clean_text(&output.stdout);
-    assert!(o4_listing_matches(&text), "{text}");
+    assert!(text.contains("Save A — Local account 1, slot 1"), "{text}");
+    assert!(text.contains("Save B — Local account 1, slot 2"), "{text}");
+    assert!(text.contains("Save A — Local account 1, slot 15"), "{text}");
+    assert!(text.contains("Save B — Local account 2, slot 1"), "{text}");
+    assert!(text.contains("Last recorded platform"), "{text}");
+    assert!(
+        !text.contains("st_123"),
+        "numeric account folder leaked: {text}"
+    );
+    assert!(
+        !text.contains('\u{1b}'),
+        "ANSI escape in piped output: {text}"
+    );
 
-    let removed = drop_default_slot15(&text);
-    assert_ne!(removed, text);
-    assert!(!o4_listing_matches(&removed));
-    let original_sections = save_sections(&text);
-    let removed_sections = save_sections(&removed);
-    assert_eq!(
-        removed_sections.get("st_123 (Steam (123))"),
-        original_sections.get("st_123 (Steam (123))")
+    let default_root_output = fixture.run(&os_args(&["saves"]));
+    assert!(
+        default_root_output.status.success(),
+        "{}",
+        clean_text(&default_root_output.stderr)
     );
-    assert_eq!(
-        removed_sections.get("zz_empty (Unknown (zz_empty))"),
-        original_sections.get("zz_empty (Unknown (zz_empty))")
-    );
-    let swapped = swap_slot1_recent(&text);
-    assert_ne!(swapped, text);
-    assert!(!o4_listing_matches(&swapped));
-    let swapped_sections = save_sections(&swapped);
-    assert_eq!(
-        swapped_sections.get("st_123 (Steam (123))"),
-        original_sections.get("st_123 (Steam (123))")
-    );
-    assert_eq!(
-        swapped_sections.get("zz_empty (Unknown (zz_empty))"),
-        original_sections.get("zz_empty (Unknown (zz_empty))")
-    );
+    let default_root_text = clean_text(&default_root_output.stdout);
+    assert!(default_root_text.contains("Save A — Local account 1, slot 1"));
+    assert!(!default_root_text.contains('\u{1b}'));
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn test_saves_lists_all_thirty_canonical_fake_files_without_parsing_payloads() {
+fn test_saves_retains_all_thirty_canonical_files_with_invalid_payload_diagnostics() {
     let fixture = Fixture::new();
     let root = fixture.create_save_root();
     let account = root.join("DefaultUser");
@@ -1104,25 +972,44 @@ fn test_saves_lists_all_thirty_canonical_fake_files_without_parsing_payloads() {
             epoch + Duration::from_secs(5000),
         );
     }
-    let output = fixture.run(&os_args(&["saves"]));
+    let output = fixture.run(&[
+        "saves".into(),
+        "--root".into(),
+        root.as_os_str().to_owned(),
+        "--details".into(),
+    ]);
     assert!(output.status.success(), "{}", clean_text(&output.stderr));
     assert!(output.stderr.is_empty());
     let text = clean_text(&output.stdout);
-    let sections = save_sections(&text);
-    let rows = sections.get("DefaultUser (GOG)").unwrap();
-    assert_eq!(rows.len(), 18);
-    assert_eq!(rows.first().unwrap(), &["SAVE", "SLOTS", "", ""]);
-    assert_eq!(
-        rows.get(1).unwrap(),
-        &["Number", "Manual", "Auto", "Most Recent"]
-    );
-    for (slot, row) in rows.iter().enumerate().skip(2).take(15) {
-        assert_eq!(row[0], (slot - 1).to_string());
-        assert_eq!(&row[1..], ["yes", "yes", "Auto (just now)"]);
+    for file_index in 1..=30u8 {
+        let filename = if file_index == 1 {
+            "save.hg".to_owned()
+        } else {
+            format!("save{file_index}.hg")
+        };
+        assert!(text.contains(&filename), "missing {filename}: {text}");
     }
-    assert_eq!(rows.last().unwrap(), &["Total:", "15 Slots", "", ""]);
-    for rejected_index in ["31", "255", "256"] {
-        assert!(!text.contains(rejected_index));
+    for rejected in ["save31.hg", "save255.hg", "save256.hg", "save.hg.bak"] {
+        assert!(!text.contains(rejected), "unexpected {rejected}");
+    }
+    assert_eq!(text.matches("compressed save data is invalid").count(), 30);
+
+    let output = fixture.run(&[
+        "saves".into(),
+        "--root".into(),
+        root.as_os_str().to_owned(),
+        "--json".into(),
+    ]);
+    assert!(output.status.success(), "{}", clean_text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = report["saves"].as_array().unwrap();
+    assert_eq!(rows.len(), 15);
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(row["slot"], (index + 1) as u64);
+        assert_eq!(row["manual"]["type"], "manual");
+        assert_eq!(row["auto"]["type"], "auto");
+        assert_eq!(row["preferred_type"], "auto");
+        assert_eq!(row["auto"]["status"], "invalid");
     }
 }
 

@@ -9,7 +9,8 @@
 //! watcher or model-cache writer is used. Reference lists, conversion, and completions need no
 //! save. Main resolves explicit `--save` before `--slot`; a slot uses the first sorted account
 //! and its newest manual or auto file, preferring manual on a tie. Otherwise it selects the
-//! newest discovered save. `saves` lists accounts and occupied slots.
+//! newest discovered save. `saves` reads a bounded metadata inventory without selecting or
+//! changing a save.
 //!
 //! # Examples
 //!
@@ -261,8 +262,18 @@ enum Commands {
         shell: clap_complete::Shell,
     },
 
-    /// List all save slots.
-    Saves,
+    /// List readable save metadata without changing the active save.
+    Saves {
+        /// Account-container directory; may be repeated.
+        #[arg(long = "root", value_name = "PATH", action = clap::ArgAction::Append)]
+        roots: Vec<PathBuf>,
+        /// Show physical paths, both versions, and diagnostics.
+        #[arg(long)]
+        details: bool,
+        /// Emit a schema-versioned JSON report.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -471,7 +482,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             import::run(file, Some(path), source)
         }
         Commands::Completions { shell } => completions::run(shell),
-        Commands::Saves => saves::run(),
+        Commands::Saves {
+            roots,
+            details,
+            json,
+        } => saves::run(roots, details, json),
     }
 }
 

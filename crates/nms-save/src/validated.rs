@@ -163,7 +163,19 @@ pub fn parse_validated_save(json: &[u8]) -> Result<ValidatedSave, SaveError> {
 
 pub(crate) fn parse_validated_save_bytes(raw: &[u8]) -> Result<ValidatedSave, SaveError> {
     let decompressed = crate::decompress::decompress_save(raw)?;
-    let json = crate::sanitize_for_json(&decompressed);
+    parse_decompressed_validated_save(&decompressed)
+}
+
+pub(crate) fn parse_validated_save_bytes_bounded(
+    raw: &[u8],
+    max_decoded_bytes: usize,
+) -> Result<ValidatedSave, SaveError> {
+    let decompressed = crate::decompress::decompress_save_bounded(raw, max_decoded_bytes)?;
+    parse_decompressed_validated_save(&decompressed)
+}
+
+fn parse_decompressed_validated_save(decompressed: &[u8]) -> Result<ValidatedSave, SaveError> {
+    let json = crate::sanitize_for_json(decompressed);
     let value = if crate::is_obfuscated_bytes(json.as_bytes()) {
         let mapping = KeyMapping::bundled();
         deobfuscate_json(json.as_bytes(), &mapping)?

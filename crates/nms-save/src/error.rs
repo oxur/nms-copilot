@@ -44,6 +44,13 @@ pub enum SaveError {
         declared: u32,
     },
 
+    /// Aggregate decompressed output would exceed an inventory byte limit.
+    #[error("decompressed save exceeds the configured {limit}-byte limit")]
+    DecodedLimitExceeded {
+        /// Maximum decoded bytes allowed for this save.
+        limit: usize,
+    },
+
     /// Metadata file has an invalid length (not one of the known sizes).
     #[error("invalid metadata file length: {length} bytes")]
     InvalidMetaLength {

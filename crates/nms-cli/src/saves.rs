@@ -1,204 +1,249 @@
-//! Enumerate accounts and occupied manual or auto save slots.
+//! Read-only save metadata inventory.
 //!
-//! Slots appear in ascending slot number. Within each slot, “Most Recent” selects the manual or
-//! auto save by modification time and prefers manual on a tie. Output shows account labels,
-//! presence indicators, and the selected save type and formatted time, not filenames, internal
-//! save names, or contents. Accounts without accepted save files are reported and skipped.
-//!
-//! # Examples
-//!
-//! ```text
-//! nms saves
-//! ```
-//!
-//! Illustrative host-discovery syntax only; command accesses the caller's save root.
+//! The command reports physical file observations. Temporary account labels
+//! are scan-local and do not persist identity or selection.
 
-use std::time::SystemTime;
+use std::error::Error;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
-use nms_query::table::{Builder, build_table, nms_theme};
-use nms_save::locate::{
-    AccountDir, LocateError, SaveSlot, group_into_slots, list_accounts, list_saves,
-    nms_save_dir_checked,
+use nms_query::table::{Builder, build_table, nms_theme_no_color};
+use nms_save::inventory::{
+    FileStatus, InventoryReport, InventorySave, PhysicalSave, PhysicalType, RootStatus,
 };
+use nms_save::locate::{LocateError, nms_save_dir_checked};
 
-fn slots_for_account(account: &AccountDir) -> Result<Option<Vec<SaveSlot>>, LocateError> {
-    match list_saves(account.path()) {
-        Ok(saves) => Ok(Some(group_into_slots(&saves))),
-        Err(LocateError::NoSaveFiles(_)) => Ok(None),
-        Err(error) => Err(error),
+/// Print an inventory over explicit roots or the existing platform root.
+pub fn run(mut roots: Vec<PathBuf>, details: bool, json: bool) -> Result<(), Box<dyn Error>> {
+    if roots.is_empty() {
+        match nms_save_dir_checked() {
+            Ok(root) => roots.push(root),
+            Err(LocateError::SaveDirNotFound(root)) => roots.push(root),
+            Err(error) => return Err(Box::new(error)),
+        }
     }
-}
 
-/// Enumerate accounts and occupied save slots in ascending slot order.
-///
-/// Rows show manual and auto presence as `yes` or `-`. “Most Recent” displays `Manual` or `Auto`
-/// with formatted modification time; it selects the newer file within that slot and prefers
-/// manual on equal timestamps. It does not display filenames, internal save names, or contents.
-/// Accounts without accepted save files get a normal message and are skipped; other save-listing
-/// I/O errors are returned, possibly after earlier output.
-///
-/// # Examples
-///
-/// ```text
-/// nms saves
-/// ```
-///
-/// # Errors
-///
-/// Returns save-root, account-listing, or account save-listing I/O errors.
-///
-/// # Panics
-///
-/// Printing tables may panic if stdout fails.
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let save_dir = nms_save_dir_checked()?;
-    let accounts = list_accounts(&save_dir)?;
-    let theme = nms_theme();
+    let report = nms_save::scan_inventory(&roots, nms_save::InventoryLimits::default());
+    if json {
+        let stdout = io::stdout();
+        let mut output = stdout.lock();
+        serde_json::to_writer(&mut output, &report)?;
+        output.write_all(b"\n")?;
+    } else {
+        print_human(&report, details);
+    }
 
-    for account in &accounts {
-        println!("Account: {} ({})", account.name(), account.kind());
-
-        let slots = match slots_for_account(account)? {
-            Some(slots) => slots,
-            None => {
-                println!("  No save files found.\n");
-                continue;
-            }
-        };
-
-        if slots.is_empty() {
-            println!("  No save slots found.\n");
-            continue;
-        }
-
-        let mut builder = Builder::default();
-        builder.push_record(["Number", "Manual", "Auto", "Most Recent"]);
-        for slot in &slots {
-            let manual = if slot.manual().is_some() { "yes" } else { "-" };
-            let auto = if slot.auto().is_some() { "yes" } else { "-" };
-            let recent = slot
-                .most_recent()
-                .map(|s| format!("{} ({})", s.save_type(), format_mtime(s.modified())))
-                .unwrap_or_default();
-            builder.push_record([
-                slot.slot().to_string(),
-                manual.to_string(),
-                auto.to_string(),
-                recent,
-            ]);
-        }
-        builder.push_record(["", "", "", ""]);
-        println!(
-            "{}",
-            build_table(builder, &["SAVE", "SLOTS"], &theme, "Slots")
-        );
+    if report.completed_root_count() == 0 {
+        return Err("no requested save root could be scanned".into());
     }
     Ok(())
 }
 
-fn format_mtime(time: SystemTime) -> String {
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => {
-            let secs = d.as_secs();
-            let days_ago = SystemTime::now()
-                .duration_since(time)
-                .map(|d| d.as_secs() / 86400)
-                .unwrap_or(0);
-            if days_ago == 0 {
-                let hours_ago = SystemTime::now()
-                    .duration_since(time)
-                    .map(|d| d.as_secs() / 3600)
-                    .unwrap_or(0);
-                if hours_ago == 0 {
-                    "just now".to_string()
-                } else {
-                    format!("{hours_ago}h ago")
-                }
-            } else if days_ago < 30 {
-                format!("{days_ago}d ago")
-            } else {
-                // Rough timestamp
-                let _ = secs;
-                format!("{days_ago}d ago")
+fn print_human(report: &InventoryReport, details: bool) {
+    let mut names = std::collections::HashMap::<String, usize>::new();
+    for save in &report.saves {
+        *names.entry(safe_cell(&save.display_name)).or_default() += 1;
+    }
+
+    let mut table = Builder::default();
+    table.push_record([
+        "Save",
+        "Account",
+        "Slot",
+        "Manual",
+        "Auto",
+        "Preferred",
+        "Context",
+        "Last recorded platform",
+        "File updated",
+        "Status",
+    ]);
+    for save in &report.saves {
+        let visible_name = safe_cell(&save.display_name);
+        let display_name = if names.get(&visible_name).copied().unwrap_or(0) > 1 {
+            format!(
+                "{} — {}, slot {}",
+                visible_name,
+                safe_cell(&save.account_label),
+                save.slot
+            )
+        } else {
+            visible_name
+        };
+        let preferred = preferred_file(save);
+        let metadata = preferred.and_then(|file| file.metadata.as_ref());
+        table.push_record([
+            display_name,
+            save.account_label.clone(),
+            save.slot.to_string(),
+            file_cell(save.manual.as_ref()),
+            file_cell(save.auto.as_ref()),
+            save.preferred_type.map(type_name).unwrap_or("—").to_owned(),
+            metadata
+                .map(|metadata| safe_cell(&metadata.active_context))
+                .unwrap_or_else(|| "—".to_owned()),
+            metadata
+                .map(|metadata| safe_cell(&metadata.recorded_platform))
+                .unwrap_or_else(|| "—".to_owned()),
+            preferred
+                .and_then(|file| file.file_updated)
+                .map(|updated| format!("{}.{:09} UTC", updated.seconds, updated.nanoseconds))
+                .unwrap_or_else(|| "unknown".to_owned()),
+            preferred
+                .map(|file| status_name(file.status).to_owned())
+                .unwrap_or_else(|| "missing".to_owned()),
+        ]);
+    }
+    table.push_record(["", "", "", "", "", "", "", "", "", ""]);
+    println!("Save inventory (file updated, not last played)");
+    println!("Temporary account labels are scan-local and are not persistent IDs.");
+    let rendered = build_table(table, &["SAVE INVENTORY"], &nms_theme_no_color(), "Saves");
+    println!("{}", strip_ansi(&rendered));
+
+    for (index, root) in report.roots.iter().enumerate() {
+        if root.status == RootStatus::Complete && root.diagnostics.is_empty() {
+            continue;
+        }
+        println!("Root {}: {}", index + 1, root_status_name(root.status));
+        for diagnostic in &root.diagnostics {
+            println!(
+                "  [{}] {}",
+                safe_cell(&diagnostic.code),
+                safe_cell(&diagnostic.message)
+            );
+        }
+    }
+
+    if details {
+        for save in &report.saves {
+            println!(
+                "\n{} — {} — slot {}",
+                safe_cell(&save.display_name),
+                safe_cell(&save.account_label),
+                save.slot
+            );
+            for file in [save.manual.as_ref(), save.auto.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                print_file_details(file);
             }
         }
-        Err(_) => "unknown".to_string(),
+        for (index, root) in report.roots.iter().enumerate() {
+            println!(
+                "\nRoot {} input: {}",
+                index + 1,
+                safe_cell(&root.input_path)
+            );
+            if let Some(path) = &root.canonical_path {
+                println!("  canonical: {}", safe_cell(path));
+            }
+            if let Some(duplicate_of) = &root.duplicate_of {
+                println!("  duplicate of input: {}", safe_cell(duplicate_of));
+            }
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::time::Duration;
-    use tempfile::TempDir;
-
-    #[test]
-    fn test_format_mtime_recent() {
-        let now = SystemTime::now();
-        let result = format_mtime(now);
-        assert_eq!(result, "just now");
+fn print_file_details(file: &PhysicalSave) {
+    println!(
+        "  {}: {} | {} | {}",
+        type_name(file.physical_type),
+        safe_cell(&file.path),
+        status_name(file.status),
+        file.file_updated
+            .map(|time| format!("{}.{:09} UTC", time.seconds, time.nanoseconds))
+            .unwrap_or_else(|| "time unknown".to_owned())
+    );
+    if let Some(metadata) = &file.metadata {
+        println!(
+            "    save_name={:?}; active_context={:?}; recorded_platform={:?}",
+            safe_cell(&metadata.save_name),
+            safe_cell(&metadata.active_context),
+            safe_cell(&metadata.recorded_platform)
+        );
     }
-
-    #[test]
-    fn test_format_mtime_hours_ago() {
-        let time = SystemTime::now() - Duration::from_secs(7200);
-        let result = format_mtime(time);
-        assert!(result.contains("h ago"));
+    if let Some(diagnostic) = &file.diagnostic {
+        println!(
+            "    [{}] {}",
+            safe_cell(&diagnostic.code),
+            safe_cell(&diagnostic.message)
+        );
     }
+}
 
-    #[test]
-    fn test_format_mtime_days_ago() {
-        let time = SystemTime::now() - Duration::from_secs(86400 * 3);
-        let result = format_mtime(time);
-        assert!(result.contains("d ago"));
+fn preferred_file(save: &InventorySave) -> Option<&PhysicalSave> {
+    match save.preferred_type {
+        Some(PhysicalType::Manual) => save.manual.as_ref(),
+        Some(PhysicalType::Auto) => save.auto.as_ref(),
+        None => None,
     }
+}
 
-    #[test]
-    fn test_format_mtime_epoch() {
-        let result = format_mtime(SystemTime::UNIX_EPOCH);
-        assert!(result.contains("d ago"));
+fn file_cell(file: Option<&PhysicalSave>) -> String {
+    match file {
+        Some(file) => format!(
+            "{} ({})",
+            status_name(file.status),
+            type_name(file.physical_type)
+        ),
+        None => "—".to_owned(),
     }
+}
 
-    fn test_account() -> (TempDir, AccountDir) {
-        let root = TempDir::new().unwrap();
-        let account_path = root.path().join("DefaultUser");
-        fs::create_dir(&account_path).unwrap();
-        let account = list_accounts(root.path()).unwrap().remove(0);
-        assert_eq!(account.path(), account_path);
-        (root, account)
+fn type_name(value: PhysicalType) -> &'static str {
+    match value {
+        PhysicalType::Manual => "Manual",
+        PhysicalType::Auto => "Auto",
     }
+}
 
-    #[test]
-    fn test_slots_for_account_reports_empty_directory_without_error() {
-        let (_root, account) = test_account();
-        assert_eq!(slots_for_account(&account).unwrap(), None);
+fn status_name(value: FileStatus) -> &'static str {
+    match value {
+        FileStatus::MetadataReady => "metadata ready",
+        FileStatus::Unreadable => "unreadable",
+        FileStatus::Invalid => "invalid",
+        FileStatus::TooLarge => "too large",
+        FileStatus::Changing => "changing",
     }
+}
 
-    #[test]
-    fn test_slots_for_account_returns_discovered_slots() {
-        let (_root, account) = test_account();
-        fs::write(account.path().join("save.hg"), b"fixture").unwrap();
-
-        let slots = slots_for_account(&account).unwrap().unwrap();
-        assert_eq!(slots.len(), 1);
-        assert_eq!(slots[0].slot(), 1);
-        assert!(slots[0].manual().is_some());
-        assert!(slots[0].auto().is_none());
+fn root_status_name(value: RootStatus) -> &'static str {
+    match value {
+        RootStatus::Complete => "complete",
+        RootStatus::Partial => "partial",
+        RootStatus::Failed => "failed",
+        RootStatus::Duplicate => "duplicate",
     }
+}
 
-    #[test]
-    fn test_slots_for_account_propagates_not_a_directory_io_error() {
-        let (_root, account) = test_account();
-        let account_path = account.path().to_path_buf();
-        fs::remove_dir(&account_path).unwrap();
-        fs::write(&account_path, b"not a directory").unwrap();
+fn safe_cell(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '�'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
 
-        let error = slots_for_account(&account).unwrap_err();
-        assert!(matches!(
-            error,
-            LocateError::Io(ref io_error)
-                if io_error.kind() == std::io::ErrorKind::NotADirectory
-        ));
+fn strip_ansi(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut characters = value.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.clone().next() == Some('[') {
+            characters.next();
+            for control in characters.by_ref() {
+                if ('@'..='~').contains(&control) {
+                    break;
+                }
+            }
+        } else {
+            output.push(character);
+        }
     }
+    output
 }
