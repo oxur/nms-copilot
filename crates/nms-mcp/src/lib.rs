@@ -54,6 +54,8 @@ pub mod tools;
 pub use save_scope::SaveScopeContext;
 
 #[cfg(feature = "http")]
+use std::future::Future;
+#[cfg(feature = "http")]
 use std::io::Write;
 #[cfg(feature = "http")]
 use std::net::SocketAddr;
@@ -87,6 +89,20 @@ struct ActiveModelState {
     model: std::sync::Arc<RwLock<GalaxyModel>>,
     generation: u64,
     active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
+}
+
+/// One atomic snapshot of the currently published model and save identity.
+#[derive(Clone)]
+pub struct ActiveSaveSnapshot {
+    /// Model belonging to this published generation.
+    pub model: std::sync::Arc<RwLock<GalaxyModel>>,
+    /// Registered replica identity, when the active source is registered.
+    pub replica_id: Option<String>,
+    /// Physical source used only for internal inventory identity comparison.
+    pub path: Option<std::path::PathBuf>,
+    /// Generation from which the model and identity were captured.
+    pub generation: u64,
 }
 
 /// Coordinator event tagged with the model generation that applied it.
@@ -154,6 +170,80 @@ mod active_model_tests {
     }
 }
 
+#[cfg(test)]
+mod notification_generation_tests {
+    use super::{ActiveModel, UpdateNotification, emit_for_generation};
+    use nms_graph::GalaxyModel;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::{RwLock, oneshot};
+
+    #[tokio::test]
+    async fn test_route_replacement_cancels_in_flight_old_notification_before_next_send() {
+        let route = ActiveModel::new(Arc::new(RwLock::new(GalaxyModel::new())));
+        let old_generation = route.generation();
+        let mut revisions = route.subscribe_revisions();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let started_tx = Arc::new(Mutex::new(Some(started_tx)));
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let task_recorded = Arc::clone(&recorded);
+        let task_started = Arc::clone(&started_tx);
+        let task_release = Arc::clone(&release_rx);
+        let old_task = tokio::spawn(async move {
+            emit_for_generation(
+                &mut revisions,
+                old_generation,
+                vec![
+                    UpdateNotification::Resource("nms://old/in-flight"),
+                    UpdateNotification::Resource("nms://old/after"),
+                ],
+                move |notification| {
+                    let started = task_started.lock().unwrap().take();
+                    let release = task_release.lock().unwrap().take();
+                    let recorded = Arc::clone(&task_recorded);
+                    async move {
+                        if let Some(started) = started {
+                            let _ = started.send(());
+                        }
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        recorded.lock().unwrap().push(notification);
+                    }
+                },
+            )
+            .await
+        });
+
+        started_rx.await.expect("old notification entered its send");
+        route.replace(Arc::new(RwLock::new(GalaxyModel::new())));
+        let _ = release_tx.send(());
+        assert!(!old_task.await.unwrap(), "old generation was cancelled");
+        assert!(recorded.lock().unwrap().is_empty());
+
+        let new_generation = route.generation();
+        let mut new_revisions = route.subscribe_revisions();
+        let new_recorded = Arc::clone(&recorded);
+        assert!(
+            emit_for_generation(
+                &mut new_revisions,
+                new_generation,
+                vec![UpdateNotification::Resource("nms://new/current")],
+                move |notification| {
+                    let recorded = Arc::clone(&new_recorded);
+                    async move { recorded.lock().unwrap().push(notification) }
+                },
+            )
+            .await
+        );
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            vec![UpdateNotification::Resource("nms://new/current")]
+        );
+    }
+}
+
 impl ActiveModel {
     /// Create a route initially pointing at `model`.
     pub fn new(model: std::sync::Arc<RwLock<GalaxyModel>>) -> Self {
@@ -163,6 +253,7 @@ impl ActiveModel {
                 model,
                 generation: 0,
                 active_replica_id: None,
+                active_path: None,
             })),
             revisions,
         }
@@ -170,8 +261,18 @@ impl ActiveModel {
 
     /// Set the registered identity for the initially loaded generation.
     pub fn with_replica_id(self, replica_id: Option<String>) -> Self {
+        self.with_selection(replica_id, None)
+    }
+
+    /// Set the registered identity and physical source for the initial generation.
+    pub fn with_selection(
+        self,
+        replica_id: Option<String>,
+        path: Option<std::path::PathBuf>,
+    ) -> Self {
         if let Ok(mut current) = self.current.write() {
             current.active_replica_id = replica_id;
+            current.active_path = path;
         }
         self
     }
@@ -194,6 +295,20 @@ impl ActiveModel {
         (current.model.clone(), current.active_replica_id.clone())
     }
 
+    /// Capture the model, generation, and active physical source atomically.
+    pub fn capture_save(&self) -> ActiveSaveSnapshot {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ActiveSaveSnapshot {
+            model: current.model.clone(),
+            replica_id: current.active_replica_id.clone(),
+            path: current.active_path.clone(),
+            generation: current.generation,
+        }
+    }
+
     /// Publish a prepared model generation in one short synchronous critical section.
     pub fn replace(&self, model: std::sync::Arc<RwLock<GalaxyModel>>) {
         self.replace_with_replica_id(model, None);
@@ -205,12 +320,23 @@ impl ActiveModel {
         model: std::sync::Arc<RwLock<GalaxyModel>>,
         replica_id: Option<String>,
     ) {
+        self.replace_with_selection(model, replica_id, None);
+    }
+
+    /// Publish a model and its active registered/physical identity together.
+    pub fn replace_with_selection(
+        &self,
+        model: std::sync::Arc<RwLock<GalaxyModel>>,
+        replica_id: Option<String>,
+        path: Option<std::path::PathBuf>,
+    ) {
         let mut current = self
             .current
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         current.model = model;
         current.active_replica_id = replica_id;
+        current.active_path = path;
         current.generation = current.generation.wrapping_add(1);
         let generation = current.generation;
         self.revisions.send_replace(generation);
@@ -820,7 +946,7 @@ pub fn run_headless_with_updates(
     transport: Transport,
     updates: Option<Receiver<AppliedSaveUpdate>>,
 ) {
-    run_headless_with_updates_inner(model, transport, updates, None, None);
+    run_headless_with_updates_inner(model, transport, updates, None, None, None);
 }
 
 /// Run headless MCP with shared inventory scope and the loaded active replica.
@@ -830,6 +956,7 @@ pub fn run_headless_with_updates_and_save_scope(
     updates: Option<Receiver<AppliedSaveUpdate>>,
     save_scope: SaveScopeContext,
     active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
 ) {
     run_headless_with_updates_inner(
         model,
@@ -837,6 +964,7 @@ pub fn run_headless_with_updates_and_save_scope(
         updates,
         Some(save_scope),
         active_replica_id,
+        active_path,
     );
 }
 
@@ -846,6 +974,7 @@ fn run_headless_with_updates_inner(
     updates: Option<Receiver<AppliedSaveUpdate>>,
     save_scope: Option<SaveScopeContext>,
     active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
 ) {
     let service = ServiceHandle::new("mcp");
     let runtime = match tokio::runtime::Runtime::new() {
@@ -857,7 +986,7 @@ fn run_headless_with_updates_inner(
     };
     runtime.block_on(async {
         if let Err(error) = run_mcp_server(
-            ActiveModel::new(model).with_replica_id(active_replica_id),
+            ActiveModel::new(model).with_selection(active_replica_id, active_path),
             transport,
             None,
             McpUpdateReceivers {
@@ -1320,22 +1449,28 @@ async fn observe_routed_updates(
     model: ActiveModel,
 ) {
     let mut interval = tokio::time::interval(Duration::from_millis(100));
+    let mut revisions = model.subscribe_revisions();
     loop {
         interval.tick().await;
         loop {
             match receiver.try_recv() {
                 Ok(event) => {
-                    if event.generation != model.generation() {
+                    if *revisions.borrow_and_update() != event.generation {
                         continue;
                     }
-                    notifier.resource_updated(PLAYER_LOCATION_URI).await;
-                    if event.generation != model.generation() {
-                        continue;
-                    }
-                    notify_delta_resources(
-                        &notifier,
+                    let notifications = routed_notifications(
                         &event.update.update.delta,
                         event.update.names_changed,
+                    );
+                    let notifier_for_emit = notifier.clone();
+                    let _ = emit_for_generation(
+                        &mut revisions,
+                        event.generation,
+                        notifications,
+                        move |notification| {
+                            let notifier = notifier_for_emit.clone();
+                            async move { deliver_notification(&notifier, notification).await }
+                        },
                     )
                     .await;
                 }
@@ -1346,73 +1481,143 @@ async fn observe_routed_updates(
     }
 }
 
-async fn notify_applied_update(notifier: &Notifier, event: &AppliedSaveUpdate) {
-    notifier.resource_updated(PLAYER_LOCATION_URI).await;
-    notify_delta_resources(notifier, &event.update.delta, event.names_changed).await;
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UpdateNotification {
+    Resource(&'static str),
+    LocalInfo(String),
+    Log {
+        logger: &'static str,
+        data: serde_json::Value,
+    },
 }
 
-async fn notify_delta_resources(
-    notifier: &Notifier,
+fn routed_notifications(
     delta: &nms_core::SaveDelta,
     names_changed: bool,
-) {
+) -> Vec<UpdateNotification> {
+    let mut notifications = vec![UpdateNotification::Resource(PLAYER_LOCATION_URI)];
+    notifications.extend(delta_notifications(delta, names_changed));
+    notifications
+}
+
+fn delta_notifications(
+    delta: &nms_core::SaveDelta,
+    names_changed: bool,
+) -> Vec<UpdateNotification> {
+    let mut notifications = Vec::new();
     if let Some(moved) = &delta.player_moved {
-        log::info!("Live update: player moved");
-        notifier.log(fabryk_mcp::model::LoggingLevel::Info, "nms-copilot", serde_json::json!({
-            "event": "player_moved", "from": format!("{}", moved.from), "to": format!("{}", moved.to)
-        })).await;
+        notifications.push(UpdateNotification::LocalInfo(
+            "Live update: player moved".to_owned(),
+        ));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "player_moved",
+                "from": format!("{}", moved.from),
+                "to": format!("{}", moved.to),
+            }),
+        });
     }
     if !delta.new_systems.is_empty() {
-        let names: Vec<&str> = delta
+        let names = delta
             .new_systems
             .iter()
-            .filter_map(|system| system.name.as_deref())
-            .collect();
-        log::info!("Live update: {} new system(s)", delta.new_systems.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_systems", "count": delta.new_systems.len(), "names": names
-                }),
-            )
-            .await;
+            .filter_map(|system| system.name.clone())
+            .collect::<Vec<_>>();
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new system(s)",
+            delta.new_systems.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_systems", "count": delta.new_systems.len(), "names": names
+            }),
+        });
     }
     if !delta.new_planets.is_empty() {
-        log::info!("Live update: {} new planet(s)", delta.new_planets.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_planets", "count": delta.new_planets.len()
-                }),
-            )
-            .await;
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new planet(s)",
+            delta.new_planets.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_planets", "count": delta.new_planets.len()
+            }),
+        });
     }
     if !delta.new_bases.is_empty() {
-        let names: Vec<&str> = delta
+        let names = delta
             .new_bases
             .iter()
-            .map(|base| base.name.as_str())
-            .collect();
-        log::info!("Live update: {} new base(s)", delta.new_bases.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_bases", "count": delta.new_bases.len(), "names": names
-                }),
-            )
-            .await;
+            .map(|base| base.name.clone())
+            .collect::<Vec<_>>();
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new base(s)",
+            delta.new_bases.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_bases", "count": delta.new_bases.len(), "names": names
+            }),
+        });
     }
     if !delta.new_systems.is_empty() || !delta.new_planets.is_empty() || names_changed {
-        notifier.resource_updated(GALAXY_STATS_URI).await;
+        notifications.push(UpdateNotification::Resource(GALAXY_STATS_URI));
     }
     if !delta.new_bases.is_empty() || !delta.modified_bases.is_empty() {
-        notifier.resource_updated(BASES_URI).await;
+        notifications.push(UpdateNotification::Resource(BASES_URI));
+    }
+    notifications
+}
+
+async fn emit_for_generation<F, Fut>(
+    revisions: &mut tokio::sync::watch::Receiver<u64>,
+    generation: u64,
+    notifications: Vec<UpdateNotification>,
+    mut emit: F,
+) -> bool
+where
+    F: FnMut(UpdateNotification) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    for notification in notifications {
+        if *revisions.borrow() != generation {
+            return false;
+        }
+        tokio::select! {
+            biased;
+            changed = revisions.changed() => {
+                if changed.is_err() || *revisions.borrow_and_update() != generation {
+                    return false;
+                }
+            }
+            () = emit(notification) => {}
+        }
+    }
+    true
+}
+
+async fn notify_applied_update(notifier: &Notifier, event: &AppliedSaveUpdate) {
+    let notifications = routed_notifications(&event.update.delta, event.names_changed);
+    for notification in notifications {
+        deliver_notification(notifier, notification).await;
+    }
+}
+
+async fn deliver_notification(notifier: &Notifier, notification: UpdateNotification) {
+    match notification {
+        UpdateNotification::Resource(uri) => {
+            notifier.resource_updated(uri).await;
+        }
+        UpdateNotification::LocalInfo(message) => log::info!("{message}"),
+        UpdateNotification::Log { logger, data } => {
+            notifier
+                .log(fabryk_mcp::model::LoggingLevel::Info, logger, data)
+                .await;
+        }
     }
 }
 

@@ -218,6 +218,7 @@ fn main() {
             updates,
             save_scope,
             selection.replica_id.map(|id| id.to_string()),
+            Some(selection.path.clone()),
         );
         drop(coordinator);
         return;
@@ -278,8 +279,10 @@ fn run_repl(
 
     // Wrap model in Arc<RwLock> for sharing with MCP server
     let model = Arc::new(RwLock::new(model));
-    let active_model = mcp::ActiveModel::new(Arc::clone(&model))
-        .with_replica_id(selection.replica_id.map(|id| id.to_string()));
+    let active_model = mcp::ActiveModel::new(Arc::clone(&model)).with_selection(
+        selection.replica_id.map(|id| id.to_string()),
+        Some(selection.path.clone()),
+    );
     #[cfg(feature = "http")]
     let save_scope = RegistryStore::new(None)
         .map(mcp::SaveScopeContext::new)
@@ -675,7 +678,14 @@ fn choose_and_remember(
     store: &nms_save::profiles::RegistryStore,
 ) -> Result<Option<nms_save::profiles::ResolvedSelection>, Box<dyn std::error::Error>> {
     choose_selection(store)?
-        .map(|choice| store.use_observed_selection(&choice).map_err(Into::into))
+        .map(|choice| {
+            let mut selected = store.use_observed_selection(&choice)?;
+            if let Some(warning) = selected.durability_warning {
+                eprintln!("Warning: {warning}");
+            }
+            selected.durability_warning = None;
+            Ok(selected)
+        })
         .transpose()
 }
 
@@ -911,9 +921,10 @@ impl ReplGeneration {
             .map_err(|e| format!("could not remember selected save: {e}"))?;
         #[cfg(feature = "http")]
         let retired_mcp_bridge = mcp_update_owner.invalidate();
-        self.active_model.replace_with_replica_id(
+        self.active_model.replace_with_selection(
             Arc::clone(&candidate_model),
             committed.replica_id.map(|id| id.to_string()),
+            Some(committed.path.clone()),
         );
         self.model = candidate_model;
         self.session = candidate_session;
@@ -942,10 +953,14 @@ impl ReplGeneration {
         };
         let bases = self.model.blocking_read().bases.len();
         self.selection = committed.clone();
+        let durability_warning = committed
+            .durability_warning
+            .map(|warning| format!("\nWarning: {warning}"))
+            .unwrap_or_default();
         Ok((
             committed.clone(),
             format!(
-                "Now using {} — {} systems, {} planets, {} bases; {position}. Save-dependent query results and manual position, biome, galaxy, and range overrides were reset; configured range defaults were reapplied.\n",
+                "Now using {} — {} systems, {} planets, {} bases; {position}. Save-dependent query results and manual position, biome, galaxy, and range overrides were reset; configured range defaults were reapplied.{durability_warning}\n",
                 committed.display_label,
                 self.session.system_count,
                 self.session.planet_count,

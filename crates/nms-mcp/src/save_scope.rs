@@ -97,7 +97,11 @@ impl SaveScopeContext {
     }
 
     /// Return a safe JSON projection of registered and conventional saves.
-    pub async fn list_saves(&self, active_replica: Option<String>) -> Result<Value, &'static str> {
+    pub async fn list_saves(
+        &self,
+        active_replica: Option<String>,
+        active_path: Option<std::path::PathBuf>,
+    ) -> Result<Value, &'static str> {
         let Some(store) = self.store.clone() else {
             return Err("save inventory is unavailable");
         };
@@ -106,7 +110,8 @@ impl SaveScopeContext {
             .await
             .map_err(|_| "save inventory is unavailable")?;
         tokio::task::spawn_blocking(move || {
-            let result = project_inventory(&store, active_replica.as_deref());
+            let result =
+                project_inventory(&store, active_replica.as_deref(), active_path.as_deref());
             drop(permit);
             result
         })
@@ -118,30 +123,44 @@ impl SaveScopeContext {
 fn project_inventory(
     store: &RegistryStore,
     active_replica: Option<&str>,
+    active_path: Option<&Path>,
 ) -> Result<Value, &'static str> {
-    project_inventory_with_root(store, active_replica, nms_save::locate::nms_save_dir().ok())
+    project_inventory_with_root(
+        store,
+        active_replica,
+        active_path,
+        nms_save::locate::nms_save_dir().ok(),
+    )
 }
 
 fn project_inventory_with_root(
     store: &RegistryStore,
     active_replica: Option<&str>,
+    active_path: Option<&Path>,
     conventional_root: Option<std::path::PathBuf>,
 ) -> Result<Value, &'static str> {
     let report = store.list().map_err(|_| "save inventory is unavailable")?;
-    let available = if report.roots.is_empty() && report.replicas.is_empty() {
+    let current = if report.replicas.is_empty() {
         Vec::new()
     } else {
         store
-            .available_selections()
+            .current_replica_observations()
             .map_err(|_| "save inventory is unavailable")?
     };
-    project_inventory_report(&report, &available, active_replica, conventional_root)
+    project_inventory_report(
+        &report,
+        &current,
+        active_replica,
+        active_path,
+        conventional_root,
+    )
 }
 
 fn project_inventory_report(
     report: &nms_save::profiles::ProfilesReport,
-    available: &[nms_save::profiles::ResolvedSelection],
+    current: &[nms_save::profiles::CurrentReplicaObservation],
     active_replica: Option<&str>,
+    active_path: Option<&Path>,
     conventional_root: Option<std::path::PathBuf>,
 ) -> Result<Value, &'static str> {
     let account_label = |account_id| {
@@ -164,35 +183,33 @@ fn project_inventory_report(
         .replicas
         .iter()
         .map(|replica| {
-            let choice = available
+            let observed = current
                 .iter()
-                .find(|choice| choice.replica_id == Some(replica.id));
+                .find(|entry| entry.replica_id == replica.id);
             let profile = report
                 .profiles
                 .iter()
                 .find(|profile| profile.id == replica.effective_profile_id);
+            let current_name = observed
+                .and_then(|entry| entry.in_game_name.as_deref())
+                .unwrap_or(&replica.in_game_name);
             let name = profile
                 .and_then(|profile| profile.alias.as_deref())
-                .or_else(|| profile.map(|profile| profile.display_name.as_str()))
-                .unwrap_or(&replica.in_game_name);
+                .unwrap_or(current_name);
             let name = if name.is_empty() { "Unnamed save" } else { name };
             let account = account_label(replica.account_id);
             let label = format!("{} · {} · slot {}", safe_text(name), account, replica.slot);
             let replica_id = replica.id.to_string();
             let state = if replica.retired {
                 "tombstone"
-            } else if choice.is_some() {
-                "available"
             } else {
-                match safe_status(&replica.status) {
-                    "conflict" => "conflict",
-                    "provisional" => "provisional",
-                    _ => "unavailable",
-                }
+                observed
+                    .map(|entry| entry.state)
+                    .unwrap_or_else(|| safe_status(&replica.status))
             };
             json!({
                 "label": label,
-                "in_game_name": safe_text(&replica.in_game_name),
+                "in_game_name": safe_text(current_name),
                 "profile_id": replica.effective_profile_id.to_string(),
                 "replica_id": replica_id,
                 "selector": replica_id,
@@ -203,13 +220,13 @@ fn project_inventory_report(
                 "active": active_replica == Some(replica_id.as_str()),
                 "provenance": "registered replica",
                 "qualification": if replica.status == "provisional" { "provisional identity" } else { "registered identity" },
-                "game_context": choice.and_then(|choice| choice.active_context.as_deref()).map(safe_text),
+                "game_context": observed.and_then(|entry| entry.game_context.as_deref()).map(safe_text),
             })
         })
         .collect();
     let partial = report.roots.iter().any(|root| root.status != "current");
     let (unregistered, conventional_partial) =
-        conventional_inventory_candidates(report, conventional_root);
+        conventional_inventory_candidates(report, active_path, conventional_root);
     let mut saves = saves;
     saves.extend(unresolved_slots(report, &account_label));
     saves.extend(unregistered);
@@ -223,6 +240,7 @@ fn project_inventory_report(
 
 fn conventional_inventory_candidates(
     report: &nms_save::profiles::ProfilesReport,
+    active_path: Option<&Path>,
     root: Option<std::path::PathBuf>,
 ) -> (Vec<Value>, bool) {
     let Some(root) = root else {
@@ -271,13 +289,19 @@ fn conventional_inventory_candidates(
                 &save.display_name
             };
             let label = format!("{} · Local account · slot {}", safe_text(name), save.slot);
+            let active = active_path.is_some_and(|path| {
+                [&save.manual, &save.auto]
+                    .into_iter()
+                    .flatten()
+                    .any(|physical| same_physical_source(path, Path::new(&physical.path)))
+            });
             rows.push(json!({
                 "label": safe_text(&label),
                 "in_game_name": safe_text(&save.display_name),
                 "account": "Unregistered conventional save",
                 "slot": save.slot,
                 "availability": availability,
-                "active": false,
+                "active": active,
                 "provenance": "conventional location",
                 "qualification": "register before explicit MCP scope",
                 "game_context": physical.metadata.as_ref().map(|metadata| safe_text(&metadata.active_context)),
@@ -285,6 +309,13 @@ fn conventional_inventory_candidates(
         }
     }
     (rows, partial)
+}
+
+fn same_physical_source(first: &Path, second: &Path) -> bool {
+    match (std::fs::canonicalize(first), std::fs::canonicalize(second)) {
+        (Ok(first), Ok(second)) => first == second,
+        _ => first == second,
+    }
 }
 
 fn unresolved_slots(
@@ -352,16 +383,50 @@ fn safe_text(value: &str) -> String {
 mod tests {
     use super::project_inventory_with_root;
     use nms_save::profiles::RegistryStore;
+    use serde_json::{Value, json};
+    use std::path::PathBuf;
 
     #[test]
     fn test_empty_registry_without_conventional_root_returns_empty_inventory() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let store = RegistryStore::new(Some(temporary.path().join("app"))).expect("registry store");
 
-        let inventory = project_inventory_with_root(&store, None, None).expect("empty inventory");
+        let inventory =
+            project_inventory_with_root(&store, None, None, None).expect("empty inventory");
 
         assert_eq!(inventory["schema_version"], 1);
         assert_eq!(inventory["inventory"], "complete");
         assert_eq!(inventory["saves"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn test_conventional_inventory_marks_active_exact_path_without_emitting_it() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let root = temporary.path().join("saves");
+        let account = root.join("LocalAccount");
+        std::fs::create_dir_all(&account).expect("account directory");
+        let active_path = account.join("save.hg");
+        let mut save: Value =
+            serde_json::from_slice(include_bytes!("../../../data/test/save56_minimal.json"))
+                .expect("fixture JSON");
+        save["CommonStateData"]["SaveName"] = json!("Conventional active");
+        std::fs::write(&active_path, serde_json::to_vec(&save).unwrap()).unwrap();
+        let store = RegistryStore::new(Some(temporary.path().join("app"))).unwrap();
+
+        let inventory = project_inventory_with_root(
+            &store,
+            None,
+            Some(&active_path),
+            Some(PathBuf::from(&root)),
+        )
+        .unwrap();
+
+        assert_eq!(inventory["saves"].as_array().unwrap().len(), 1);
+        assert_eq!(inventory["saves"][0]["active"], true);
+        assert!(
+            !inventory
+                .to_string()
+                .contains(active_path.to_str().unwrap())
+        );
     }
 }

@@ -216,11 +216,14 @@ impl ToolRegistry for NmsTools {
     /// Query handlers read the current model when polled. Successful results
     /// contain one JSON text item; handler errors are typed invalid-params data.
     fn call(&self, name: &str, args: Value) -> Option<ToolResult> {
-        let (active_model, active_replica) = self.model.capture();
+        let active = self.model.capture_save();
         if name == "list_saves" {
             let scope = self.save_scope.clone()?;
             return Some(Box::pin(async move {
-                let value = scope.list_saves(active_replica).await.map_err(tool_error)?;
+                let value = scope
+                    .list_saves(active.replica_id, active.path)
+                    .await
+                    .map_err(tool_error)?;
                 text_result(value)
             }));
         }
@@ -272,7 +275,7 @@ impl ToolRegistry for NmsTools {
             let model = scoped
                 .as_ref()
                 .map(|scoped| Arc::clone(&scoped.model))
-                .unwrap_or(active_model);
+                .unwrap_or(active.model);
             dispatch_tool(&name, model, args).await
         }))
     }

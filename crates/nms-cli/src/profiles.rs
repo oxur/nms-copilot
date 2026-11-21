@@ -78,6 +78,9 @@ pub fn run(app_dir: Option<PathBuf>, action: ProfilesCommand) -> Result<(), Box<
                 selected.display_label,
                 selected.path.display()
             );
+            if let Some(warning) = selected.durability_warning {
+                eprintln!("Warning: {warning}");
+            }
         }
     }
     Ok(())

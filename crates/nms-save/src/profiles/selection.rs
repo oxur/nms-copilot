@@ -30,8 +30,7 @@ pub(super) fn resolve(
 
     let candidates = candidates(&registry);
     let chosen = if let Some(selector) = request.profile.as_deref() {
-        let matches = profile_matches(selector, &registry, &candidates);
-        choose(matches, &format!("profile selector {selector:?}"))?
+        return resolve_profile_selector(selector, &registry, &candidates);
     } else if let Some(account_selector) = request.account.as_deref() {
         let account = find_account(account_selector, &registry)?;
         let slot = request
@@ -183,13 +182,14 @@ pub(super) fn remember(
                 ProfileError::Selection("the exact save path is not valid UTF-8".to_owned())
             })?
             .to_owned();
-        let selected = store.mutate(|registry| {
+        let (mut selected, durability_warning) = store.mutate_with_durability(|registry| {
             validate_exact_path(&canonical)?;
             let resolved =
                 ResolvedSelection::exact_path(canonical.clone(), SelectionOrigin::Explicit);
             registry.selection = Some(StoredSelection::ExactPath { path: text.clone() });
             Ok(resolved)
         })?;
+        selected.durability_warning = durability_warning;
         return Ok(selected);
     }
 
@@ -203,7 +203,7 @@ pub(super) fn remember(
             "the selector does not name a registered replica; provide --save PATH".to_owned(),
         )
     })?;
-    let committed = store.mutate(|registry| {
+    let (mut committed, durability_warning) = store.mutate_with_durability(|registry| {
         let replica = registry.replicas.iter().find(|replica| replica.id == replica_id)
             .ok_or(ProfileError::NotFound("replica"))?;
         if replica.retired {
@@ -217,6 +217,7 @@ pub(super) fn remember(
         current.origin = SelectionOrigin::Explicit;
         Ok(current)
     })?;
+    committed.durability_warning = durability_warning;
     Ok(committed)
 }
 
@@ -224,7 +225,7 @@ pub(super) fn remember_observed(
     store: &RegistryStore,
     observed: &ResolvedSelection,
 ) -> Result<ResolvedSelection, ProfileError> {
-    let committed = store.mutate(|registry| {
+    let (mut committed, durability_warning) = store.mutate_with_durability(|registry| {
         let current = if let Some(replica_id) = observed.replica_id {
             let candidate = candidate_by_replica(replica_id, &candidates(registry))?;
             revalidate(candidate, SelectionOrigin::Explicit)?
@@ -264,6 +265,7 @@ pub(super) fn remember_observed(
         };
         Ok(current)
     })?;
+    committed.durability_warning = durability_warning;
     Ok(committed)
 }
 
@@ -459,48 +461,266 @@ fn candidates(registry: &ProfileRegistry) -> Vec<Candidate<'_>> {
         .collect()
 }
 
-fn profile_matches<'a>(
+struct FreshCandidate<'a> {
+    candidate: Candidate<'a>,
+    in_game_name: Option<String>,
+    matchable_name: Option<String>,
+    game_context: Option<String>,
+    state: &'static str,
+    selection: Option<ResolvedSelection>,
+}
+
+fn resolve_profile_selector(
     selector: &str,
-    registry: &'a ProfileRegistry,
-    candidates: &[Candidate<'a>],
-) -> Vec<Candidate<'a>> {
-    let replica_id = ReplicaId::parse(selector).ok();
-    if let Some(id) = replica_id
+    registry: &ProfileRegistry,
+    candidates: &[Candidate<'_>],
+) -> Result<ResolvedSelection, ProfileError> {
+    if let Ok(id) = ReplicaId::parse(selector)
         && registry.replicas.iter().any(|replica| replica.id == id)
     {
-        return candidates
-            .iter()
-            .copied()
-            .filter(|candidate| candidate.replica.id == id)
-            .collect();
+        let candidate = candidate_by_replica(id, candidates)?;
+        return revalidate(candidate, SelectionOrigin::Explicit);
     }
     if let Ok(id) = super::ProfileId::parse(selector)
         && registry.profiles.iter().any(|profile| profile.id == id)
     {
-        return candidates
-            .iter()
-            .copied()
-            .filter(|candidate| candidate.profile.id == id)
-            .collect();
+        let candidate = choose(
+            candidates
+                .iter()
+                .copied()
+                .filter(|candidate| candidate.profile.id == id)
+                .collect(),
+            &format!("profile ID {id}"),
+        )?;
+        return revalidate(candidate, SelectionOrigin::Explicit);
     }
-    let profile_ids = registry
+    let aliases = registry
         .profiles
         .iter()
-        .filter(|profile| {
-            profile.id.to_string() == selector
-                || profile.alias.as_deref() == Some(selector)
-                || profile.display_name == selector
-        })
+        .filter(|profile| profile.alias.as_deref() == Some(selector))
         .map(|profile| profile.id)
         .collect::<HashSet<_>>();
-    candidates
+    let observed = candidates
         .iter()
         .copied()
-        .filter(|candidate| {
-            profile_ids.contains(&candidate.profile.id)
-                || candidate.replica.last_display_name == selector
+        .map(|candidate| observe_candidate(candidate, SelectionOrigin::Explicit))
+        .collect::<Vec<_>>();
+    let matching = observed
+        .iter()
+        .filter(|entry| {
+            aliases.contains(&entry.candidate.profile.id)
+                || entry.matchable_name.as_deref() == Some(selector)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    match matching.as_slice() {
+        [entry] => {
+            if let Some(selection) = &entry.selection {
+                return Ok(selection.clone());
+            }
+            return Err(ProfileError::Selection(format!(
+                "replica {} matched the selector but is {}; use its exact replica ID only after resolving the current save state",
+                entry.candidate.replica.id, entry.state
+            )));
+        }
+        many if !many.is_empty() => {
+            let ids = many
+                .iter()
+                .map(|entry| entry.candidate.replica.id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(ProfileError::SelectionAmbiguous(format!(
+                "selector matches registered replicas {ids}; use an exact replica ID"
+            )));
+        }
+        _ => {}
+    }
+    let historical = observed
+        .iter()
+        .filter(|entry| {
+            entry.matchable_name.is_none()
+                && entry.state == "unavailable"
+                && entry.in_game_name.as_deref() == Some(selector)
+        })
+        .collect::<Vec<_>>();
+    match historical.as_slice() {
+        [entry] => {
+            return Err(ProfileError::Selection(format!(
+                "historical save name {selector:?} belongs to unavailable replica {}; recover the save or select by exact path",
+                entry.candidate.replica.id
+            )));
+        }
+        many if !many.is_empty() => {
+            let ids = many
+                .iter()
+                .map(|entry| entry.candidate.replica.id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(ProfileError::SelectionAmbiguous(format!(
+                "historical save name {selector:?} belongs to unavailable replicas {ids}; use an exact replica ID or save path"
+            )));
+        }
+        _ => {}
+    }
+    Err(ProfileError::SelectionRequired(
+        "exact save name, profile alias, or ID did not resolve to one current registered save; use the current inventory and choose a replica ID if names are ambiguous".to_owned(),
+    ))
+}
+
+pub(super) fn observe_all(
+    store: &RegistryStore,
+) -> Result<Vec<super::CurrentReplicaObservation>, ProfileError> {
+    let registry = load_registry(&store.app_dir)?;
+    validate_registry(&registry)?;
+    Ok(candidates(&registry)
+        .into_iter()
+        .map(|candidate| {
+            let entry = observe_candidate(candidate, SelectionOrigin::Explicit);
+            super::CurrentReplicaObservation {
+                replica_id: candidate.replica.id,
+                in_game_name: entry.in_game_name,
+                game_context: entry.game_context,
+                state: entry.state,
+            }
+        })
+        .collect())
+}
+
+fn observe_candidate(candidate: Candidate<'_>, origin: SelectionOrigin) -> FreshCandidate<'_> {
+    let unavailable = |in_game_name| FreshCandidate {
+        candidate,
+        in_game_name,
+        matchable_name: None,
+        game_context: None,
+        state: "unavailable",
+        selection: None,
+    };
+    let root_path = PathBuf::from(&candidate.root.canonical_path);
+    let Ok(canonical) = fs::canonicalize(&root_path) else {
+        return unavailable(Some(candidate.replica.last_display_name.clone()));
+    };
+    if canonical != root_path {
+        return unavailable(Some(candidate.replica.last_display_name.clone()));
+    }
+    let Ok(Some(row)) = crate::inventory::scan_registered_slot(
+        &canonical,
+        &candidate.account.relative_path,
+        candidate.replica.slot,
+        Default::default(),
+    ) else {
+        return unavailable(Some(candidate.replica.last_display_name.clone()));
+    };
+    let classified = super::classify_row(&row);
+    let in_game_name = classified.readable_name.clone();
+    let game_context = match row.preferred_type {
+        Some(PhysicalType::Manual) => row.manual.as_ref(),
+        Some(PhysicalType::Auto) => row.auto.as_ref(),
+        None => None,
+    }
+    .and_then(|physical| physical.metadata.as_ref())
+    .map(|metadata| super::sanitize_display_text(&metadata.active_context));
+    if classified.status == ObservationStatus::Conflict {
+        return FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "conflict",
+            selection: None,
+        };
+    }
+    if !matches!(
+        candidate.replica.status,
+        ObservationStatus::Current | ObservationStatus::Provisional
+    ) {
+        return FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "unavailable",
+            selection: None,
+        };
+    }
+    let provisional = candidate.replica.status == ObservationStatus::Provisional
+        && candidate.replica.promotion_eligible
+        && classified.status == ObservationStatus::Provisional
+        && classified.readable;
+    if classified.status != ObservationStatus::Current && !provisional {
+        return FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "unavailable",
+            selection: None,
+        };
+    }
+    let decisive_matches = candidate
+        .replica
+        .decisive_key
+        .as_ref()
+        .and_then(super::StoredNativeEvidence::value)
+        == classified
+            .decisive
+            .as_ref()
+            .and_then(super::StoredNativeEvidence::value);
+    if !decisive_matches && !provisional {
+        return FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "conflict",
+            selection: None,
+        };
+    }
+    let preferred = match row.preferred_type {
+        Some(PhysicalType::Manual) => row.manual.as_ref(),
+        Some(PhysicalType::Auto) => row.auto.as_ref(),
+        None => None,
+    };
+    if preferred.is_none_or(|physical| physical.status != FileStatus::MetadataReady) {
+        return FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "unavailable",
+            selection: None,
+        };
+    }
+    match revalidate_row(candidate, origin, &row) {
+        Ok(selection) => FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "available",
+            selection: Some(selection),
+        },
+        Err(_) => FreshCandidate {
+            candidate,
+            in_game_name: in_game_name
+                .clone()
+                .or_else(|| Some(candidate.replica.last_display_name.clone())),
+            matchable_name: in_game_name,
+            game_context,
+            state: "unavailable",
+            selection: None,
+        },
+    }
 }
 
 fn find_account<'a>(
@@ -616,7 +836,15 @@ fn revalidate(
         "remembered replica {} has no current slot files or its account path changed; restore the account/files or recover with --save PATH",
         candidate.replica.id
     )))?;
-    let current = super::classify_row(&row);
+    revalidate_row(candidate, origin, &row)
+}
+
+fn revalidate_row(
+    candidate: Candidate<'_>,
+    origin: SelectionOrigin,
+    row: &crate::inventory::InventorySave,
+) -> Result<ResolvedSelection, ProfileError> {
+    let current = super::classify_row(row);
     let provisional = candidate.replica.status == ObservationStatus::Provisional
         && candidate.replica.promotion_eligible
         && current.status == ObservationStatus::Provisional
@@ -702,6 +930,7 @@ fn revalidate(
         replica_id: Some(candidate.replica.id),
         slot: Some(candidate.replica.slot),
         observation: Some(observed),
+        durability_warning: None,
     })
 }
 
@@ -777,6 +1006,7 @@ fn host_candidates() -> Result<Vec<ResolvedSelection>, ProfileError> {
                             .and_then(|evidence| evidence.key())
                             .map(|key| key.value()),
                     ),
+                    durability_warning: None,
                 }
             })
         })
@@ -843,10 +1073,14 @@ mod tests {
     use serde_json::{Value, json};
 
     fn write_save(path: &Path, id: u64) {
+        write_named_save(path, id, "Selection fixture");
+    }
+
+    fn write_named_save(path: &Path, id: u64, name: &str) {
         let mut save: Value =
             serde_json::from_slice(include_bytes!("../../../../data/test/save56_minimal.json"))
                 .unwrap();
-        save["CommonStateData"]["SaveName"] = json!("Selection fixture");
+        save["CommonStateData"]["SaveName"] = json!(name);
         save["CommonStateData"]["SaveUniversalId"] = json!(id);
         fs::write(path, serde_json::to_vec(&save).unwrap()).unwrap();
         fs::File::options()
@@ -985,6 +1219,155 @@ mod tests {
         assert!(
             !error.contains("save2.hg"),
             "an alternate must not be substituted: {error}"
+        );
+    }
+
+    #[test]
+    fn test_exact_names_follow_checked_current_name_and_fresh_conflict() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("root");
+        let first_account = root.join("AccountOne");
+        let second_account = root.join("AccountTwo");
+        fs::create_dir_all(&first_account).unwrap();
+        fs::create_dir_all(&second_account).unwrap();
+        write_named_save(&first_account.join("save.hg"), 101, "Shared");
+        write_named_save(&second_account.join("save.hg"), 202, "Shared");
+
+        let store = RegistryStore::new(Some(temporary.path().join("app"))).unwrap();
+        store.register(&root).unwrap();
+        let report = store.list().unwrap();
+        let first = report
+            .replicas
+            .iter()
+            .find(|replica| {
+                !replica.retired
+                    && report.accounts.iter().any(|account| {
+                        account.id == replica.account_id && account.relative_path == "AccountOne"
+                    })
+            })
+            .unwrap();
+        let first_replica = first.id;
+        let second_replica = report
+            .replicas
+            .iter()
+            .find(|replica| !replica.retired && replica.id != first_replica)
+            .unwrap()
+            .id;
+        assert!(matches!(
+            store.resolve_selection(&SelectionRequest {
+                profile: Some("Shared".to_owned()),
+                ..SelectionRequest::default()
+            }),
+            Err(ProfileError::SelectionAmbiguous(_))
+        ));
+        write_named_save(&first_account.join("save.hg"), 101, "Renamed");
+        let renamed = store
+            .resolve_selection(&SelectionRequest {
+                profile: Some("Renamed".to_owned()),
+                ..SelectionRequest::default()
+            })
+            .unwrap();
+        assert_eq!(renamed.replica_id, Some(first_replica));
+        let former = store
+            .resolve_selection(&SelectionRequest {
+                profile: Some("Shared".to_owned()),
+                ..SelectionRequest::default()
+            })
+            .unwrap();
+        assert_eq!(former.replica_id, Some(second_replica));
+        let exact_id = store
+            .resolve_selection(&SelectionRequest {
+                profile: Some(first_replica.to_string()),
+                ..SelectionRequest::default()
+            })
+            .unwrap();
+        assert_eq!(exact_id.replica_id, Some(first_replica));
+
+        let second_profile = report
+            .replicas
+            .iter()
+            .find(|replica| replica.id == second_replica)
+            .unwrap()
+            .effective_profile_id;
+        store
+            .set_profile_alias(&second_profile.to_string(), Some("Renamed"))
+            .unwrap();
+        let registry_before = fs::read(temporary.path().join("app/profiles.json")).unwrap();
+        assert!(matches!(
+            store.resolve_selection(&SelectionRequest {
+                profile: Some("Renamed".to_owned()),
+                ..SelectionRequest::default()
+            }),
+            Err(ProfileError::SelectionAmbiguous(_))
+        ));
+        assert_eq!(
+            fs::read(temporary.path().join("app/profiles.json")).unwrap(),
+            registry_before
+        );
+        store
+            .set_profile_alias(&second_profile.to_string(), None)
+            .unwrap();
+        let registry_before = fs::read(temporary.path().join("app/profiles.json")).unwrap();
+
+        write_named_save(&first_account.join("save2.hg"), 303, "Renamed");
+        let observations = store.current_replica_observations().unwrap();
+        let first_observation = observations
+            .iter()
+            .find(|observation| observation.replica_id == first_replica)
+            .unwrap();
+        assert_eq!(first_observation.state, "conflict");
+        assert_eq!(first_observation.in_game_name.as_deref(), Some("Renamed"));
+        assert!(matches!(
+            store.resolve_selection(&SelectionRequest {
+                profile: Some("Renamed".to_owned()),
+                ..SelectionRequest::default()
+            }),
+            Err(ProfileError::Selection(_))
+        ));
+        assert_eq!(
+            fs::read(temporary.path().join("app/profiles.json")).unwrap(),
+            registry_before
+        );
+    }
+
+    #[test]
+    fn test_lost_duplicate_name_resolves_only_the_remaining_current_replica() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("root");
+        let first_account = root.join("AccountOne");
+        let second_account = root.join("AccountTwo");
+        fs::create_dir_all(&first_account).unwrap();
+        fs::create_dir_all(&second_account).unwrap();
+        write_named_save(&first_account.join("save.hg"), 101, "Twin name");
+        write_named_save(&second_account.join("save.hg"), 202, "Twin name");
+        let store = RegistryStore::new(Some(temporary.path().join("app"))).unwrap();
+        store.register(&root).unwrap();
+        let report = store.list().unwrap();
+        let remaining = report
+            .replicas
+            .iter()
+            .find(|replica| {
+                !replica.retired
+                    && report.accounts.iter().any(|account| {
+                        account.id == replica.account_id && account.relative_path == "AccountTwo"
+                    })
+            })
+            .unwrap()
+            .id;
+        fs::remove_file(first_account.join("save.hg")).unwrap();
+        let registry_before = fs::read(temporary.path().join("app/profiles.json")).unwrap();
+
+        let selected = store
+            .resolve_selection(&SelectionRequest {
+                profile: Some("Twin name".to_owned()),
+                ..SelectionRequest::default()
+            })
+            .unwrap();
+
+        assert_eq!(selected.replica_id, Some(remaining));
+        assert_eq!(
+            fs::read(temporary.path().join("app/profiles.json")).unwrap(),
+            registry_before
         );
     }
 

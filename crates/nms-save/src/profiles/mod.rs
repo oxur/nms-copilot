@@ -437,6 +437,22 @@ pub struct ResolvedSelection {
     pub slot: Option<u8>,
     /// Physical observation to compare if a chooser commits this displayed item.
     pub observation: Option<SelectionObservation>,
+    /// Warning when the new registry was atomically replaced but its directory
+    /// durability sync failed.
+    pub durability_warning: Option<&'static str>,
+}
+
+/// Privacy-safe result of a fresh bounded observation of one registered replica.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentReplicaObservation {
+    /// Stable registered replica identity.
+    pub replica_id: ReplicaId,
+    /// Name read from the current checked save, when readable.
+    pub in_game_name: Option<String>,
+    /// Checked active-context token from the same slot observation.
+    pub game_context: Option<String>,
+    /// Current safe state: `available`, `conflict`, or `unavailable`.
+    pub state: &'static str,
 }
 
 /// Minimal physical snapshot attached to a displayed selection candidate.
@@ -492,6 +508,7 @@ impl ResolvedSelection {
             replica_id: None,
             slot: None,
             observation,
+            durability_warning: None,
         }
     }
 }
@@ -780,6 +797,13 @@ impl RegistryStore {
         selection::available(self)
     }
 
+    /// Recheck every registered physical replica without changing registry state.
+    pub fn current_replica_observations(
+        &self,
+    ) -> Result<Vec<CurrentReplicaObservation>, ProfileError> {
+        selection::observe_all(self)
+    }
+
     /// Set or clear a profile alias by exact profile UUID.
     pub fn set_profile_alias(&self, id: &str, label: Option<&str>) -> Result<(), ProfileError> {
         let id = ProfileId::parse(id)?;
@@ -867,6 +891,23 @@ impl RegistryStore {
         &self,
         operation: impl FnOnce(&mut ProfileRegistry) -> Result<R, ProfileError>,
     ) -> Result<R, ProfileError> {
+        self.mutate_with_writer(operation, write_registry_atomic, false)
+            .map(|(result, _)| result)
+    }
+
+    fn mutate_with_durability<R>(
+        &self,
+        operation: impl FnOnce(&mut ProfileRegistry) -> Result<R, ProfileError>,
+    ) -> Result<(R, Option<&'static str>), ProfileError> {
+        self.mutate_with_writer(operation, write_registry_atomic, true)
+    }
+
+    fn mutate_with_writer<R>(
+        &self,
+        operation: impl FnOnce(&mut ProfileRegistry) -> Result<R, ProfileError>,
+        write: impl FnOnce(&Path, &ProfileRegistry) -> Result<(), ProfileError>,
+        report_committed_sync_warning: bool,
+    ) -> Result<(R, Option<&'static str>), ProfileError> {
         fs::create_dir_all(&self.app_dir)
             .map_err(|error| io_error("create application directory", error))?;
         let lock_path = self.app_dir.join("profiles.lock");
@@ -887,12 +928,24 @@ impl RegistryStore {
         let before = registry.clone();
         let result = operation(&mut registry)?;
         validate_registry(&registry)?;
-        if registry != before {
-            write_registry_atomic(&self.app_dir, &registry)?;
-        }
-        Ok(result)
+        let warning = if registry != before {
+            match write(&self.app_dir, &registry) {
+                Ok(()) => None,
+                Err(ProfileError::CommittedDirectorySyncFailed(_))
+                    if report_committed_sync_warning =>
+                {
+                    Some(COMMIT_SYNC_WARNING)
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        Ok((result, warning))
     }
 }
+
+const COMMIT_SYNC_WARNING: &str = "The selected save is active and visible, but the registry directory durability sync failed; it may not survive a sudden power loss.";
 
 fn canonical_root(path: &Path) -> Result<PathBuf, ProfileError> {
     let canonical = fs::canonicalize(path).map_err(|_| ProfileError::RootUnavailable)?;
@@ -955,6 +1008,15 @@ fn write_registry_atomic_with(
     registry: &ProfileRegistry,
     before_replace: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), ProfileError> {
+    write_registry_atomic_with_hooks(app_dir, registry, before_replace, sync_parent_directory)
+}
+
+fn write_registry_atomic_with_hooks(
+    app_dir: &Path,
+    registry: &ProfileRegistry,
+    before_replace: impl FnOnce() -> io::Result<()>,
+    sync_parent: impl FnOnce(&Path) -> Result<(), ProfileError>,
+) -> Result<(), ProfileError> {
     let bytes = serde_json::to_vec_pretty(registry).map_err(ProfileError::Serialize)?;
     if bytes.len() > MAX_REGISTRY_BYTES {
         return Err(ProfileError::RegistryTooLarge);
@@ -973,7 +1035,7 @@ fn write_registry_atomic_with(
     temporary
         .persist(&data_path)
         .map_err(|error| ProfileError::ReplaceFailed(error.error))?;
-    sync_parent_directory(app_dir)?;
+    sync_parent(app_dir)?;
     Ok(())
 }
 
@@ -2272,6 +2334,78 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, ProfileError::ReplaceFailed(_)));
         assert_eq!(fs::read(path).unwrap(), prior);
+    }
+
+    #[test]
+    fn test_post_replace_directory_sync_failure_returns_visible_commit_warning() {
+        let app = TempDir::new().unwrap();
+        let store = RegistryStore::new(Some(app.path().to_path_buf())).unwrap();
+        let (selection, warning) = store
+            .mutate_with_writer(
+                |registry| {
+                    let selection = StoredSelection::ExactPath {
+                        path: "/synthetic/save.hg".to_owned(),
+                    };
+                    registry.selection = Some(selection.clone());
+                    Ok(selection)
+                },
+                |directory, registry| {
+                    write_registry_atomic_with_hooks(
+                        directory,
+                        registry,
+                        || Ok(()),
+                        |_| {
+                            Err(ProfileError::CommittedDirectorySyncFailed(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "injected directory sync failure",
+                            )))
+                        },
+                    )
+                },
+                true,
+            )
+            .unwrap();
+
+        assert!(matches!(selection, StoredSelection::ExactPath { .. }));
+        assert_eq!(warning, Some(COMMIT_SYNC_WARNING));
+        let persisted = load_registry(app.path()).unwrap();
+        assert_eq!(persisted.selection, Some(selection));
+    }
+
+    #[test]
+    fn test_generic_mutation_preserves_committed_sync_failure_diagnostic() {
+        let app = TempDir::new().unwrap();
+        let store = RegistryStore::new(Some(app.path().to_path_buf())).unwrap();
+        let error = store
+            .mutate_with_writer(
+                |registry| {
+                    registry.selection = Some(StoredSelection::ExactPath {
+                        path: "/synthetic/save.hg".to_owned(),
+                    });
+                    Ok(())
+                },
+                |directory, registry| {
+                    write_registry_atomic_with_hooks(
+                        directory,
+                        registry,
+                        || Ok(()),
+                        |_| {
+                            Err(ProfileError::CommittedDirectorySyncFailed(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "injected directory sync failure",
+                            )))
+                        },
+                    )
+                },
+                false,
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            ProfileError::CommittedDirectorySyncFailed(_)
+        ));
+        assert!(load_registry(app.path()).unwrap().selection.is_some());
     }
 
     #[test]
