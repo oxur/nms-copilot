@@ -1020,6 +1020,14 @@ fn format_saves(active: &ResolvedSelection) -> String {
         (Ok(report), Ok(choices)) => (report, choices),
         (Err(error), _) | (_, Err(error)) => return format!("Save inventory unavailable: {error}"),
     };
+    format_saves_inventory(&report, &choices, active)
+}
+
+fn format_saves_inventory(
+    report: &nms_save::profiles::ProfilesReport,
+    choices: &[ResolvedSelection],
+    active: &ResolvedSelection,
+) -> String {
     if report.replicas.is_empty() {
         return if choices.is_empty() {
             "No readable registered or host saves are available.\n".into()
@@ -1030,7 +1038,7 @@ fn format_saves(active: &ResolvedSelection) -> String {
                     format!(
                         "{}  {}\n",
                         if choice.path == active.path { "*" } else { " " },
-                        choice.display_label
+                        sanitize_terminal_label(&choice.display_label)
                     )
                 })
                 .collect()
@@ -1038,20 +1046,29 @@ fn format_saves(active: &ResolvedSelection) -> String {
     }
     let mut rows = Vec::new();
     for replica in &report.replicas {
+        let available = choices
+            .iter()
+            .find(|choice| choice.replica_id == Some(replica.id));
         let profile = report
             .profiles
             .iter()
             .find(|row| row.id == replica.effective_profile_id);
-        let label = profile
-            .and_then(|row| row.alias.as_deref())
-            .unwrap_or(&replica.in_game_name);
-        let label = if label.is_empty() {
-            profile
-                .map(|row| row.display_name.as_str())
-                .unwrap_or("Unnamed save")
+        let label = if let Some(available) = available {
+            available.display_label.as_str()
         } else {
-            label
+            let label = profile
+                .and_then(|row| row.alias.as_deref())
+                .or_else(|| profile.map(|row| row.display_name.as_str()))
+                .unwrap_or(&replica.in_game_name);
+            if label.is_empty() {
+                profile
+                    .map(|row| row.display_name.as_str())
+                    .unwrap_or("Unnamed save")
+            } else {
+                label
+            }
         };
+        let label = sanitize_terminal_label(label);
         let profile_id = profile
             .map(|row| row.id.to_string())
             .unwrap_or_else(|| "unknown".into());
@@ -1061,21 +1078,58 @@ fn format_saves(active: &ResolvedSelection) -> String {
             .find(|row| row.id == replica.account_id)
             .and_then(|row| row.alias.as_deref().or(Some(row.relative_path.as_str())))
             .unwrap_or("local account");
+        let account = sanitize_terminal_label(account);
+        let slot = available
+            .and_then(|choice| choice.slot)
+            .unwrap_or(replica.slot);
+        let unresolved_slot = report.slots.iter().find(|slot| {
+            slot.replica_id == Some(replica.id)
+                && slot.status.to_ascii_lowercase().contains("conflict")
+        });
         let state = if replica.retired {
             "retired"
-        } else {
+        } else if available.is_some() {
             replica.status.as_str()
+        } else if let Some(slot) = unresolved_slot {
+            slot.status.as_str()
+        } else {
+            "unavailable"
         };
         let is_active = active.replica_id == Some(replica.id);
+        let row = if available.is_some() {
+            format!(
+                "{} {} [{}; profile {}; replica {}]",
+                if is_active { "*" } else { " " },
+                label,
+                state,
+                profile_id,
+                replica.id
+            )
+        } else {
+            format!(
+                "{} {} — {} slot {} [{}; profile {}; replica {}]",
+                if is_active { "*" } else { " " },
+                label,
+                account,
+                slot,
+                state,
+                profile_id,
+                replica.id
+            )
+        };
+        rows.push(row);
+    }
+    for choice in choices.iter().filter(|choice| {
+        choice.replica_id.is_none()
+            || !report
+                .replicas
+                .iter()
+                .any(|replica| Some(replica.id) == choice.replica_id)
+    }) {
         rows.push(format!(
-            "{} {} — {} slot {} [{}; profile {}; replica {}]",
-            if is_active { "*" } else { " " },
-            label,
-            account,
-            replica.slot,
-            state,
-            profile_id,
-            replica.id
+            "{} {} [available host save]",
+            if choice.path == active.path { "*" } else { " " },
+            sanitize_terminal_label(&choice.display_label)
         ));
     }
     rows.extend(
@@ -1083,7 +1137,13 @@ fn format_saves(active: &ResolvedSelection) -> String {
             .slots
             .iter()
             .filter(|slot| slot.replica_id.is_none())
-            .map(|slot| format!("  slot {} [{}]", slot.slot, slot.status)),
+            .map(|slot| {
+                format!(
+                    "  slot {} [{}]",
+                    slot.slot,
+                    sanitize_terminal_label(&slot.status)
+                )
+            }),
     );
     for account in report.accounts.iter().filter(|account| {
         !report
@@ -1093,10 +1153,23 @@ fn format_saves(active: &ResolvedSelection) -> String {
     }) {
         rows.push(format!(
             "  {} [empty]",
-            account.alias.as_deref().unwrap_or(&account.relative_path)
+            sanitize_terminal_label(account.alias.as_deref().unwrap_or(&account.relative_path))
         ));
     }
     rows.join("\n") + "\n"
+}
+
+fn sanitize_terminal_label(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '�'
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 /// Parse MCP transport for headless mode.
@@ -1567,6 +1640,97 @@ mod tests {
     use nms_core::player::{BaseType, PlayerBase, PlayerState};
     use nms_core::system::{Planet, System};
     use reedline::{EditMode, ReedlineRawEvent};
+
+    fn inventory_fixture() -> (
+        nms_save::profiles::ProfilesReport,
+        ResolvedSelection,
+        nms_save::profiles::ReplicaId,
+    ) {
+        use nms_save::profiles::{
+            AccountId, AccountView, ProfileId, ProfileView, ReplicaId, ReplicaView, RootId,
+        };
+
+        let root_id = RootId::parse("00000000-0000-4000-8000-000000000001").unwrap();
+        let account_id = AccountId::parse("00000000-0000-4000-8000-000000000002").unwrap();
+        let replica_id = ReplicaId::parse("00000000-0000-4000-8000-000000000003").unwrap();
+        let profile_id = ProfileId::parse("00000000-0000-4000-8000-000000000004").unwrap();
+        let mut active = ResolvedSelection::exact_path(
+            PathBuf::from("/tmp/st_100/save.hg"),
+            nms_save::profiles::SelectionOrigin::ExactPath,
+        );
+        active.replica_id = Some(replica_id);
+        active.slot = Some(3);
+        (
+            nms_save::profiles::ProfilesReport {
+                schema_version: 1,
+                roots: Vec::new(),
+                accounts: vec![AccountView {
+                    id: account_id,
+                    root_id,
+                    relative_path: "st_100\naccount".into(),
+                    alias: Some("Main\u{1b}[31m".into()),
+                    status: "current".into(),
+                }],
+                replicas: vec![ReplicaView {
+                    id: replica_id,
+                    account_id,
+                    slot: 3,
+                    home_profile_id: profile_id,
+                    effective_profile_id: profile_id,
+                    association: "current".into(),
+                    retired: false,
+                    status: "current".into(),
+                    promotion_eligible: false,
+                    display_name: "Stored\nName".into(),
+                    in_game_name: "Stale\nName".into(),
+                }],
+                profiles: vec![ProfileView {
+                    id: profile_id,
+                    alias: None,
+                    display_name: "Stored\nName".into(),
+                    live_replica_ids: vec![replica_id],
+                }],
+                slots: Vec::new(),
+                candidate_associations: Vec::new(),
+            },
+            active,
+            replica_id,
+        )
+    }
+
+    #[test]
+    fn test_saves_inventory_does_not_mark_removed_current_and_sanitizes_fallbacks() {
+        let (report, active, _) = inventory_fixture();
+        let output = format_saves_inventory(&report, &[], &active);
+        assert!(output.contains("[unavailable;"));
+        assert!(output.contains("* Stored�Name — Main�[31m slot 3 [unavailable;"));
+        assert!(output.contains("Main�[31m"));
+        assert!(
+            output
+                .chars()
+                .all(|character| !character.is_control() || character == '\n')
+        );
+    }
+
+    #[test]
+    fn test_saves_inventory_uses_checked_label_for_available_active_replica() {
+        let (report, active, replica_id) = inventory_fixture();
+        let mut checked = ResolvedSelection::exact_path(
+            active.path.clone(),
+            nms_save::profiles::SelectionOrigin::Remembered,
+        );
+        checked.replica_id = Some(replica_id);
+        checked.slot = Some(3);
+        checked.display_label = "Fresh\nName — Main slot 3 (manual)".into();
+        let output = format_saves_inventory(&report, &[checked], &active);
+        assert!(output.contains("* Fresh�Name — Main slot 3 (manual) [current;"));
+        assert!(!output.contains("(manual) — Main"));
+        assert!(
+            output
+                .chars()
+                .all(|character| !character.is_control() || character == '\n')
+        );
+    }
 
     fn parse_emacs_key(mode: &mut Emacs, key_code: KeyCode) -> ReedlineEvent {
         let event =
