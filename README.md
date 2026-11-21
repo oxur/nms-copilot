@@ -198,6 +198,14 @@ Add the `source` line to `~/.bashrc` to load it in future sessions. For other sh
 
 `nms saves` reads a bounded, read-only inventory of save names, context, last-recorded platform, file update times, and manual/auto status. Repeat `--root PATH` to inventory account-container directories; without it, the command uses the existing host save root. `--details` shows paths, both physical versions and diagnostics. `--json` emits the schema-versioned report. A malformed newest file stays visibly failed; its older partner's metadata is not substituted. `--slot` behavior for other save-backed commands is unchanged. See [save inventory output and JSON](docs/saves.md).
 
+`nms profiles` registers roots and keeps local account, replica, and profile IDs stable across scans. It lets you add local aliases and explicitly link or separate possible copies; it does not choose a save for other commands or modify game files. See [durable profiles and aliases](docs/profiles.md) for the command grammar and recovery behavior.
+
+```bash
+nms profiles --app-dir ~/.nms-copilot register /path/to/account-container
+nms profiles --app-dir ~/.nms-copilot list --json
+nms profiles --app-dir ~/.nms-copilot refresh
+```
+
 ```bash
 nms info --slot 3                   # use save slot 3 instead of most recent
 nms find --slot 5 --biome Lush      # search slot 5's discoveries

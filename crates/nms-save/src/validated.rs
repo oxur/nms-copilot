@@ -19,6 +19,7 @@ use crate::address::{
 use crate::error::SaveError;
 use crate::mapping::{KeyMapping, deobfuscate_json};
 use crate::model::{PersistentPlayerBase, RawDiscoveryRecord, SaveRoot};
+use crate::profile_identity::NativeSaveEvidence;
 
 /// An owned typed save with checked addresses from the original JSON value.
 ///
@@ -33,6 +34,7 @@ pub struct ValidatedSave {
     discoveries: Vec<GalacticAddress>,
     player_state: PlayerState,
     bases: Vec<PlayerBase>,
+    native_save_evidence: NativeSaveEvidence,
 }
 
 impl ValidatedSave {
@@ -47,6 +49,13 @@ impl ValidatedSave {
     /// ```
     pub fn root(&self) -> &SaveRoot {
         &self.root
+    }
+
+    /// Return the private native identity classification captured from the
+    /// same checked source value. Raw known values are redacted from `Debug`
+    /// and are not part of the legacy [`SaveRoot`] model or CLI inventory.
+    pub fn native_save_evidence(&self) -> &NativeSaveEvidence {
+        &self.native_save_evidence
     }
 
     /// Return the active player state built with checked address values.
@@ -224,6 +233,7 @@ fn validated_from_value(value: Value) -> Result<ValidatedSave, SaveError> {
     let object = value
         .as_object()
         .ok_or_else(|| address_error(invalid_type("/", "an object")))?;
+    let native_save_evidence = NativeSaveEvidence::from_common_state(object.get("CommonStateData"));
     let active_context_value = object.get("ActiveContext").ok_or_else(|| {
         address_error(AddressDecodeError::Missing {
             path: "/ActiveContext".into(),
@@ -309,6 +319,7 @@ fn validated_from_value(value: Value) -> Result<ValidatedSave, SaveError> {
         discoveries,
         player_state,
         bases,
+        native_save_evidence,
     })
 }
 

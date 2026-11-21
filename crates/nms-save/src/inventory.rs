@@ -14,6 +14,7 @@ use crate::error::SaveError;
 use crate::locate::{
     LocateError, SaveFile, SaveSlot, SaveType, group_into_slots, list_accounts, list_saves,
 };
+use crate::profile_identity::NativeSaveEvidence;
 use crate::validated::parse_validated_save_bytes_bounded;
 
 /// Default maximum raw input bytes per physical file (64 MiB).
@@ -150,6 +151,10 @@ pub struct PhysicalSave {
     pub metadata: Option<SaveMetadata>,
     /// Stable diagnostic and bounded message, when unavailable.
     pub diagnostic: Option<InventoryDiagnostic>,
+    /// Private identity evidence from the same checked bytes; omitted from
+    /// inventory JSON and ordinary debugging output redacts its raw value.
+    #[serde(skip)]
+    pub(crate) native_evidence: Option<NativeSaveEvidence>,
 }
 
 /// File update time represented without losing subsecond precision.
@@ -206,11 +211,31 @@ pub struct InventoryDiagnostic {
 /// [`InventoryReport::completed_root_count`] to determine whether any root
 /// completed.
 pub fn scan_inventory(roots: &[PathBuf], limits: InventoryLimits) -> InventoryReport {
+    scan_inventory_with_accounts(roots, limits).0
+}
+
+/// One account directory's enumeration outcome from the same root scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InventoryAccountScan {
+    pub(crate) root_canonical: String,
+    pub(crate) account_name: String,
+    pub(crate) account_path: PathBuf,
+    pub(crate) has_save_files: bool,
+    pub(crate) complete: bool,
+}
+
+/// Scan inventory while retaining private account-directory outcomes for
+/// registry reconciliation. The public inventory shape remains unchanged.
+pub(crate) fn scan_inventory_with_accounts(
+    roots: &[PathBuf],
+    limits: InventoryLimits,
+) -> (InventoryReport, Vec<InventoryAccountScan>) {
     let mut report = InventoryReport {
         schema_version: 1,
         roots: Vec::with_capacity(roots.len()),
         saves: Vec::new(),
     };
+    let mut account_scans = Vec::new();
     let mut canonical_roots = Vec::<(PathBuf, String)>::new();
     let mut account_number = 0usize;
 
@@ -273,9 +298,34 @@ pub fn scan_inventory(roots: &[PathBuf], limits: InventoryLimits) -> InventoryRe
             account_number += 1;
             let account_label = format!("Local account {account_number}");
             let listed_saves = match list_saves(account.path()) {
-                Ok(saves) => saves,
-                Err(LocateError::NoSaveFiles(_)) => continue,
+                Ok(saves) => {
+                    account_scans.push(InventoryAccountScan {
+                        root_canonical: canonical_text.clone(),
+                        account_name: account.name().to_owned(),
+                        account_path: account.path().to_path_buf(),
+                        has_save_files: true,
+                        complete: true,
+                    });
+                    saves
+                }
+                Err(LocateError::NoSaveFiles(_)) => {
+                    account_scans.push(InventoryAccountScan {
+                        root_canonical: canonical_text.clone(),
+                        account_name: account.name().to_owned(),
+                        account_path: account.path().to_path_buf(),
+                        has_save_files: false,
+                        complete: true,
+                    });
+                    continue;
+                }
                 Err(_error) => {
+                    account_scans.push(InventoryAccountScan {
+                        root_canonical: canonical_text.clone(),
+                        account_name: account.name().to_owned(),
+                        account_path: account.path().to_path_buf(),
+                        has_save_files: false,
+                        complete: false,
+                    });
                     let root_result = &mut report.roots[root_index];
                     root_result.status = RootStatus::Partial;
                     root_result.diagnostics.push(diagnostic(
@@ -300,7 +350,7 @@ pub fn scan_inventory(roots: &[PathBuf], limits: InventoryLimits) -> InventoryRe
         }
     }
 
-    report
+    (report, account_scans)
 }
 
 fn build_save_row(
@@ -436,6 +486,7 @@ fn inspect_file(file: &SaveFile, limits: InventoryLimits) -> PhysicalSave {
                 recorded_platform: save.root().platform.clone(),
             }),
             diagnostic: None,
+            native_evidence: Some(save.native_save_evidence().clone()),
         },
         Err(error) => {
             let (status, code, message) = match error {
@@ -483,6 +534,7 @@ fn failed_file(file: &SaveFile, status: FileStatus, code: &str, message: String)
         status,
         metadata: None,
         diagnostic: Some(diagnostic(code, message)),
+        native_evidence: None,
     }
 }
 

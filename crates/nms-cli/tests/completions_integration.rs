@@ -20,6 +20,7 @@ const ROOT_COMMANDS: &[&str] = &[
     "import",
     "completions",
     "saves",
+    "profiles",
     "help",
 ];
 const ROOT_FLAGS: &[&str] = &["slot", "help", "version"];

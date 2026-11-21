@@ -34,6 +34,7 @@ mod find;
 mod import;
 mod info;
 mod list;
+mod profiles;
 mod route;
 mod saves;
 mod show;
@@ -274,6 +275,46 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Register, inspect, and explicitly link durable local save profiles.
+    Profiles {
+        /// Application state directory (defaults to ~/.nms-copilot).
+        #[arg(long, global = true, value_name = "DIR")]
+        app_dir: Option<PathBuf>,
+        #[command(subcommand)]
+        action: ProfilesCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfilesCommand {
+    /// Register or refresh one account-container root.
+    Register { path: PathBuf },
+    /// Refresh every registered root in persisted order.
+    Refresh,
+    /// List registry identities and observations.
+    List {
+        /// Emit a schema-versioned JSON projection.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a display alias on one profile.
+    Alias { profile_id: String, label: String },
+    /// Remove one profile alias.
+    Unalias { profile_id: String },
+    /// Set a display alias on one local account directory.
+    #[command(name = "account-alias")]
+    AccountAlias { account_id: String, label: String },
+    /// Remove one local account alias.
+    #[command(name = "account-unalias")]
+    AccountUnalias { account_id: String },
+    /// Explicitly associate one replica with another local profile.
+    Link {
+        replica_id: String,
+        profile_id: String,
+    },
+    /// Restore a replica to its immutable home profile.
+    Separate { replica_id: String },
 }
 
 #[derive(Subcommand)]
@@ -487,6 +528,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             details,
             json,
         } => saves::run(roots, details, json),
+        Commands::Profiles { app_dir, action } => profiles::run(app_dir, action),
     }
 }
 
