@@ -81,6 +81,29 @@ pub fn decompress_save(data: &[u8]) -> Result<Vec<u8>, SaveError> {
     }
 }
 
+/// Decompress a save while enforcing an aggregate decoded-byte limit.
+///
+/// Unlike a header-only check, this reserves space only after validating the
+/// next block against the remaining budget and writes into that bounded slice.
+/// Plaintext JSON is subject to the same limit. This is crate-private because
+/// the inventory API owns the user-facing limits and diagnostics.
+pub(crate) fn decompress_save_bounded(
+    data: &[u8],
+    max_decoded_bytes: usize,
+) -> Result<Vec<u8>, SaveError> {
+    match detect_format(data) {
+        SaveFormat::PlaintextJson => {
+            if data.len() > max_decoded_bytes {
+                return Err(SaveError::DecodedLimitExceeded {
+                    limit: max_decoded_bytes,
+                });
+            }
+            Ok(data.to_vec())
+        }
+        SaveFormat::Lz4Compressed => decompress_blocks_bounded(data, max_decoded_bytes),
+    }
+}
+
 /// Read a file and apply [`decompress_save`] to its bytes.
 ///
 /// This reads the file but does not parse the returned bytes as UTF-8 or JSON.
@@ -176,6 +199,81 @@ fn decompress_blocks(data: &[u8]) -> Result<Vec<u8>, SaveError> {
     Ok(output)
 }
 
+fn decompress_blocks_bounded(data: &[u8], max_decoded_bytes: usize) -> Result<Vec<u8>, SaveError> {
+    let mut output = Vec::new();
+    let mut offset = 0usize;
+
+    while offset < data.len() {
+        let header = parse_block_header(data, offset)?;
+        let header_offset = offset;
+        offset = offset
+            .checked_add(BLOCK_HEADER_SIZE)
+            .ok_or(SaveError::DecodedLimitExceeded {
+                limit: max_decoded_bytes,
+            })?;
+        let compressed_size = usize::try_from(header.compressed_size).map_err(|_| {
+            SaveError::DecodedLimitExceeded {
+                limit: max_decoded_bytes,
+            }
+        })?;
+        let payload_end = offset
+            .checked_add(compressed_size)
+            .ok_or(SaveError::UnexpectedEof {
+                offset,
+                expected: compressed_size,
+            })?;
+        if payload_end > data.len() {
+            return Err(SaveError::UnexpectedEof {
+                offset,
+                expected: compressed_size,
+            });
+        }
+
+        let block_len = usize::try_from(header.decompressed_size).map_err(|_| {
+            SaveError::DecodedLimitExceeded {
+                limit: max_decoded_bytes,
+            }
+        })?;
+        let new_len =
+            output
+                .len()
+                .checked_add(block_len)
+                .ok_or(SaveError::DecodedLimitExceeded {
+                    limit: max_decoded_bytes,
+                })?;
+        if new_len > max_decoded_bytes {
+            return Err(SaveError::DecodedLimitExceeded {
+                limit: max_decoded_bytes,
+            });
+        }
+
+        output
+            .try_reserve_exact(block_len)
+            .map_err(|error| SaveError::DecompressionFailed {
+                offset: header_offset,
+                message: format!("unable to reserve bounded block output: {error}"),
+            })?;
+        let start = output.len();
+        output.resize(new_len, 0);
+        let compressed = &data[offset..payload_end];
+        let decoded = lz4_flex::block::decompress_into(compressed, &mut output[start..new_len])
+            .map_err(|error| SaveError::DecompressionFailed {
+                offset: header_offset,
+                message: error.to_string(),
+            })?;
+        if decoded != block_len {
+            output.truncate(start);
+            return Err(SaveError::DecompressionFailed {
+                offset: header_offset,
+                message: format!("decoded {decoded} bytes, expected {block_len}"),
+            });
+        }
+        offset = payload_end;
+    }
+
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +311,63 @@ mod tests {
     #[test]
     fn detect_empty_input() {
         assert_eq!(detect_format(&[]), SaveFormat::Lz4Compressed);
+    }
+
+    #[test]
+    fn test_decompress_save_bounded_plaintext_exact_boundary_and_excess() {
+        assert_eq!(decompress_save_bounded(b"{}", 2).unwrap(), b"{}");
+        assert!(matches!(
+            decompress_save_bounded(b"{}", 1),
+            Err(SaveError::DecodedLimitExceeded { limit: 1 })
+        ));
+    }
+
+    #[test]
+    fn test_decompress_save_bounded_lz4_exact_boundary_and_aggregate_excess() {
+        let exact = create_test_save(b"four");
+        assert_eq!(decompress_save_bounded(&exact, 4).unwrap(), b"four");
+
+        let multiple_blocks = create_test_save(&vec![b'x'; MAX_CHUNK_SIZE + 1]);
+        assert_eq!(
+            decompress_save_bounded(&multiple_blocks, MAX_CHUNK_SIZE + 1)
+                .unwrap()
+                .len(),
+            MAX_CHUNK_SIZE + 1
+        );
+        assert!(matches!(
+            decompress_save_bounded(&multiple_blocks, MAX_CHUNK_SIZE),
+            Err(SaveError::DecodedLimitExceeded {
+                limit: MAX_CHUNK_SIZE
+            })
+        ));
+    }
+
+    #[test]
+    fn test_decompress_save_bounded_rejects_claimed_maximum_compressed_payload() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&BLOCK_MAGIC.to_le_bytes());
+        data.extend_from_slice(&u32::MAX.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        assert!(matches!(
+            decompress_save_bounded(&data, 1),
+            Err(SaveError::UnexpectedEof { .. })
+        ));
+    }
+
+    #[test]
+    fn test_decompress_save_bounded_rejects_actual_output_over_header_claim() {
+        let compressed = lz4_flex::block::compress(b"three");
+        let mut data = Vec::new();
+        data.extend_from_slice(&BLOCK_MAGIC.to_le_bytes());
+        data.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        data.extend_from_slice(&4u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(&compressed);
+        assert!(matches!(
+            decompress_save_bounded(&data, 8),
+            Err(SaveError::DecompressionFailed { .. })
+        ));
     }
 
     #[test]

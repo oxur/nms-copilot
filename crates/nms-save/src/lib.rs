@@ -86,21 +86,33 @@ pub mod address;
 pub mod convert;
 pub mod decompress;
 pub mod error;
+pub mod inventory;
 pub mod locate;
 pub mod mapping;
 pub mod metadata;
 pub mod model;
 pub mod parser;
+pub mod profile_identity;
+pub mod profiles;
 pub mod validated;
 pub mod xxtea;
 
 pub use decompress::{SaveFormat, decompress_save, decompress_save_file, detect_format};
 pub use error::SaveError;
+pub use inventory::{
+    DEFAULT_MAX_DECODED_BYTES, DEFAULT_MAX_RAW_BYTES, FileStatus, FileUpdated, InventoryDiagnostic,
+    InventoryLimits, InventoryReport, InventoryRoot, InventorySave, PhysicalSave, PhysicalType,
+    RootStatus, scan_inventory,
+};
 pub use mapping::{KeyMapping, deobfuscate_json, is_obfuscated};
 pub use metadata::{SaveMetadata, StorageSlot, read_metadata, verify_sha256};
 pub use model::SaveRoot;
 pub use parser::{NmsSaveParser, SaveParser};
-pub use validated::{ValidatedSave, parse_validated_save, parse_validated_save_file};
+pub use profile_identity::{KnownNativeSaveIdentity, NativeSaveEvidence, NativeSaveIdentityStatus};
+pub use validated::{
+    ValidatedSave, parse_validated_save, parse_validated_save_file,
+    parse_validated_save_file_bounded,
+};
 
 /// Deserialize already-deobfuscated UTF-8 JSON into the legacy [`SaveRoot`] model.
 ///

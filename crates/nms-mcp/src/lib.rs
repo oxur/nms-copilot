@@ -49,8 +49,12 @@
 
 pub mod config;
 pub mod resources;
+pub mod save_scope;
 pub mod tools;
+pub use save_scope::SaveScopeContext;
 
+#[cfg(feature = "http")]
+use std::future::Future;
 #[cfg(feature = "http")]
 use std::io::Write;
 #[cfg(feature = "http")]
@@ -70,6 +74,286 @@ use tokio::sync::RwLock;
 
 use nms_core::SaveUpdate;
 use nms_graph::GalaxyModel;
+
+/// Dynamically routed active model used by the native REPL session.
+///
+/// Each operation captures one model generation. Existing fixed-scope
+/// constructors remain available for callers that do not switch saves.
+#[derive(Clone)]
+pub struct ActiveModel {
+    current: std::sync::Arc<std::sync::RwLock<ActiveModelState>>,
+    revisions: tokio::sync::watch::Sender<u64>,
+}
+
+struct ActiveModelState {
+    model: std::sync::Arc<RwLock<GalaxyModel>>,
+    generation: u64,
+    active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
+}
+
+/// One atomic snapshot of the currently published model and save identity.
+#[derive(Clone)]
+pub struct ActiveSaveSnapshot {
+    /// Model belonging to this published generation.
+    pub model: std::sync::Arc<RwLock<GalaxyModel>>,
+    /// Registered replica identity, when the active source is registered.
+    pub replica_id: Option<String>,
+    /// Physical source used only for internal inventory identity comparison.
+    pub path: Option<std::path::PathBuf>,
+    /// Generation from which the model and identity were captured.
+    pub generation: u64,
+}
+
+/// Coordinator event tagged with the model generation that applied it.
+#[derive(Debug, Clone)]
+pub struct RoutedAppliedSaveUpdate {
+    /// Model generation captured when this event was forwarded.
+    pub generation: u64,
+    /// The applied save observation.
+    pub update: AppliedSaveUpdate,
+}
+
+#[cfg(test)]
+mod active_model_tests {
+    use super::ActiveModel;
+    use nms_graph::GalaxyModel;
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    #[test]
+    fn test_active_model_replacement_advances_one_captured_generation() {
+        let first = Arc::new(RwLock::new(GalaxyModel::new()));
+        let route = ActiveModel::new(Arc::clone(&first));
+        let in_flight = route.current();
+        assert!(Arc::ptr_eq(&in_flight, &first));
+        assert_eq!(route.generation(), 0);
+
+        let second = Arc::new(RwLock::new(GalaxyModel::new()));
+        route.replace(Arc::clone(&second));
+        let next_read = route.current();
+        assert!(Arc::ptr_eq(&next_read, &second));
+        assert!(Arc::ptr_eq(&in_flight, &first));
+        assert_eq!(route.generation(), 1);
+    }
+
+    #[test]
+    fn test_queued_old_generation_event_is_rejected_after_replacement() {
+        let route = ActiveModel::new(Arc::new(RwLock::new(GalaxyModel::new())));
+        let old_generation = route.generation();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender
+            .send(super::RoutedAppliedSaveUpdate {
+                generation: old_generation,
+                update: super::AppliedSaveUpdate {
+                    update: nms_core::SaveUpdate {
+                        delta: nms_core::SaveDelta::empty(),
+                        player_state: nms_core::PlayerState::new(
+                            nms_core::GalacticAddress::new(0, 0, 0, 0, 0, 0),
+                            0,
+                            None,
+                            None,
+                            0,
+                            0,
+                            0,
+                        ),
+                        save_version: 0,
+                    },
+                    names_changed: false,
+                    notifications: Vec::new(),
+                },
+            })
+            .expect("queue old generation event");
+        route.replace(Arc::new(RwLock::new(GalaxyModel::new())));
+        let queued = receiver.recv().expect("read queued old event");
+        assert_ne!(queued.generation, route.generation());
+    }
+}
+
+#[cfg(test)]
+mod notification_generation_tests {
+    use super::{ActiveModel, UpdateNotification, emit_for_generation};
+    use nms_graph::GalaxyModel;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::{RwLock, oneshot};
+
+    #[tokio::test]
+    async fn test_route_replacement_cancels_in_flight_old_notification_before_next_send() {
+        let route = ActiveModel::new(Arc::new(RwLock::new(GalaxyModel::new())));
+        let old_generation = route.generation();
+        let mut revisions = route.subscribe_revisions();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let started_tx = Arc::new(Mutex::new(Some(started_tx)));
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let task_recorded = Arc::clone(&recorded);
+        let task_started = Arc::clone(&started_tx);
+        let task_release = Arc::clone(&release_rx);
+        let old_task = tokio::spawn(async move {
+            emit_for_generation(
+                &mut revisions,
+                old_generation,
+                vec![
+                    UpdateNotification::Resource("nms://old/in-flight"),
+                    UpdateNotification::Resource("nms://old/after"),
+                ],
+                move |notification| {
+                    let started = task_started.lock().unwrap().take();
+                    let release = task_release.lock().unwrap().take();
+                    let recorded = Arc::clone(&task_recorded);
+                    async move {
+                        if let Some(started) = started {
+                            let _ = started.send(());
+                        }
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        recorded.lock().unwrap().push(notification);
+                    }
+                },
+            )
+            .await
+        });
+
+        started_rx.await.expect("old notification entered its send");
+        route.replace(Arc::new(RwLock::new(GalaxyModel::new())));
+        let _ = release_tx.send(());
+        assert!(!old_task.await.unwrap(), "old generation was cancelled");
+        assert!(recorded.lock().unwrap().is_empty());
+
+        let new_generation = route.generation();
+        let mut new_revisions = route.subscribe_revisions();
+        let new_recorded = Arc::clone(&recorded);
+        assert!(
+            emit_for_generation(
+                &mut new_revisions,
+                new_generation,
+                vec![UpdateNotification::Resource("nms://new/current")],
+                move |notification| {
+                    let recorded = Arc::clone(&new_recorded);
+                    async move { recorded.lock().unwrap().push(notification) }
+                },
+            )
+            .await
+        );
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            vec![UpdateNotification::Resource("nms://new/current")]
+        );
+    }
+}
+
+impl ActiveModel {
+    /// Create a route initially pointing at `model`.
+    pub fn new(model: std::sync::Arc<RwLock<GalaxyModel>>) -> Self {
+        let (revisions, _) = tokio::sync::watch::channel(0);
+        Self {
+            current: std::sync::Arc::new(std::sync::RwLock::new(ActiveModelState {
+                model,
+                generation: 0,
+                active_replica_id: None,
+                active_path: None,
+            })),
+            revisions,
+        }
+    }
+
+    /// Set the registered identity for the initially loaded generation.
+    pub fn with_replica_id(self, replica_id: Option<String>) -> Self {
+        self.with_selection(replica_id, None)
+    }
+
+    /// Set the registered identity and physical source for the initial generation.
+    pub fn with_selection(
+        self,
+        replica_id: Option<String>,
+        path: Option<std::path::PathBuf>,
+    ) -> Self {
+        if let Ok(mut current) = self.current.write() {
+            current.active_replica_id = replica_id;
+            current.active_path = path;
+        }
+        self
+    }
+
+    /// Capture the current model generation for one query or resource read.
+    pub fn current(&self) -> std::sync::Arc<RwLock<GalaxyModel>> {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .model
+            .clone()
+    }
+
+    /// Capture the current model and its registered replica identity together.
+    pub fn capture(&self) -> (std::sync::Arc<RwLock<GalaxyModel>>, Option<String>) {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (current.model.clone(), current.active_replica_id.clone())
+    }
+
+    /// Capture the model, generation, and active physical source atomically.
+    pub fn capture_save(&self) -> ActiveSaveSnapshot {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ActiveSaveSnapshot {
+            model: current.model.clone(),
+            replica_id: current.active_replica_id.clone(),
+            path: current.active_path.clone(),
+            generation: current.generation,
+        }
+    }
+
+    /// Publish a prepared model generation in one short synchronous critical section.
+    pub fn replace(&self, model: std::sync::Arc<RwLock<GalaxyModel>>) {
+        self.replace_with_replica_id(model, None);
+    }
+
+    /// Publish a model and its active replica identity as one generation.
+    pub fn replace_with_replica_id(
+        &self,
+        model: std::sync::Arc<RwLock<GalaxyModel>>,
+        replica_id: Option<String>,
+    ) {
+        self.replace_with_selection(model, replica_id, None);
+    }
+
+    /// Publish a model and its active registered/physical identity together.
+    pub fn replace_with_selection(
+        &self,
+        model: std::sync::Arc<RwLock<GalaxyModel>>,
+        replica_id: Option<String>,
+        path: Option<std::path::PathBuf>,
+    ) {
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        current.model = model;
+        current.active_replica_id = replica_id;
+        current.active_path = path;
+        current.generation = current.generation.wrapping_add(1);
+        let generation = current.generation;
+        self.revisions.send_replace(generation);
+    }
+
+    /// Return the current routed model generation number.
+    pub fn generation(&self) -> u64 {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generation
+    }
+
+    fn subscribe_revisions(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revisions.subscribe()
+    }
+}
 
 /// One parsed update after the coordinator applied it to the shared model.
 ///
@@ -383,6 +667,48 @@ pub fn spawn_mcp_background_with_updates(
     address: SocketAddr,
     updates: Option<Receiver<AppliedSaveUpdate>>,
 ) -> Result<McpBackgroundHandle, McpBackgroundError> {
+    spawn_mcp_background_with_active_model_updates(ActiveModel::new(model), address, updates)
+}
+
+/// Start HTTP serving against a model route that can publish prepared save generations.
+#[cfg(feature = "http")]
+pub fn spawn_mcp_background_with_active_model_updates(
+    model: ActiveModel,
+    address: SocketAddr,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+) -> Result<McpBackgroundHandle, McpBackgroundError> {
+    spawn_mcp_background_with_event_updates(model, address, updates, None, None)
+}
+
+/// Start HTTP serving with generation-tagged coordinator events.
+#[cfg(feature = "http")]
+pub fn spawn_mcp_background_with_routed_updates(
+    model: ActiveModel,
+    address: SocketAddr,
+    updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
+) -> Result<McpBackgroundHandle, McpBackgroundError> {
+    spawn_mcp_background_with_event_updates(model, address, None, updates, None)
+}
+
+/// Start HTTP serving with request-local registered save scopes.
+#[cfg(feature = "http")]
+pub fn spawn_mcp_background_with_routed_updates_and_save_scope(
+    model: ActiveModel,
+    address: SocketAddr,
+    updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
+    save_scope: SaveScopeContext,
+) -> Result<McpBackgroundHandle, McpBackgroundError> {
+    spawn_mcp_background_with_event_updates(model, address, None, updates, Some(save_scope))
+}
+
+#[cfg(feature = "http")]
+fn spawn_mcp_background_with_event_updates(
+    model: ActiveModel,
+    address: SocketAddr,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+    routed_updates: Option<Receiver<RoutedAppliedSaveUpdate>>,
+    save_scope: Option<SaveScopeContext>,
+) -> Result<McpBackgroundHandle, McpBackgroundError> {
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     let service = ServiceHandle::new("mcp-http");
@@ -408,10 +734,16 @@ pub fn spawn_mcp_background_with_updates(
                     model,
                     Transport::Http(address),
                     None,
-                    updates,
-                    None,
-                    control,
-                    service,
+                    McpUpdateReceivers {
+                        legacy: updates,
+                        routed: routed_updates,
+                    },
+                    McpRunOptions {
+                        ready_tx: None,
+                        control,
+                        service_handle: service,
+                        save_scope,
+                    },
                 )
                 .await
                 {
@@ -498,13 +830,16 @@ pub fn spawn_mcp_background_with_watch_config(
             let watcher = start_watcher(watch_config);
 
             if let Err(e) = run_mcp_server(
-                model,
+                ActiveModel::new(model),
                 transport,
                 watcher,
-                None,
-                Some(ready_tx),
-                ServerControl::Unmanaged,
-                service_for_thread,
+                McpUpdateReceivers::default(),
+                McpRunOptions {
+                    ready_tx: Some(ready_tx),
+                    control: ServerControl::Unmanaged,
+                    service_handle: service_for_thread,
+                    save_scope: None,
+                },
             )
             .await
             {
@@ -574,13 +909,16 @@ pub fn run_headless_with_watch_config(
         let watcher = start_watcher(watch_config);
 
         if let Err(e) = run_mcp_server(
-            model,
+            ActiveModel::new(model),
             transport,
             watcher,
-            None,
-            None,
-            ServerControl::Unmanaged,
-            mcp_service,
+            McpUpdateReceivers::default(),
+            McpRunOptions {
+                ready_tx: None,
+                control: ServerControl::Unmanaged,
+                service_handle: mcp_service,
+                save_scope: None,
+            },
         )
         .await
         {
@@ -608,6 +946,36 @@ pub fn run_headless_with_updates(
     transport: Transport,
     updates: Option<Receiver<AppliedSaveUpdate>>,
 ) {
+    run_headless_with_updates_inner(model, transport, updates, None, None, None);
+}
+
+/// Run headless MCP with shared inventory scope and the loaded active replica.
+pub fn run_headless_with_updates_and_save_scope(
+    model: Arc<RwLock<GalaxyModel>>,
+    transport: Transport,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+    save_scope: SaveScopeContext,
+    active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
+) {
+    run_headless_with_updates_inner(
+        model,
+        transport,
+        updates,
+        Some(save_scope),
+        active_replica_id,
+        active_path,
+    );
+}
+
+fn run_headless_with_updates_inner(
+    model: Arc<RwLock<GalaxyModel>>,
+    transport: Transport,
+    updates: Option<Receiver<AppliedSaveUpdate>>,
+    save_scope: Option<SaveScopeContext>,
+    active_replica_id: Option<String>,
+    active_path: Option<std::path::PathBuf>,
+) {
     let service = ServiceHandle::new("mcp");
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -618,13 +986,19 @@ pub fn run_headless_with_updates(
     };
     runtime.block_on(async {
         if let Err(error) = run_mcp_server(
-            model,
+            ActiveModel::new(model).with_selection(active_replica_id, active_path),
             transport,
             None,
-            updates,
-            None,
-            ServerControl::Unmanaged,
-            service,
+            McpUpdateReceivers {
+                legacy: updates,
+                routed: None,
+            },
+            McpRunOptions {
+                ready_tx: None,
+                control: ServerControl::Unmanaged,
+                service_handle: service,
+                save_scope,
+            },
         )
         .await
         {
@@ -666,28 +1040,43 @@ fn start_watcher(watch_config: Option<nms_watch::WatchConfig>) -> Option<nms_wat
 /// When `ready_tx` is provided (REPL mode), the sender is signalled once
 /// the HTTP listener is bound so the caller can unblock. The `service_handle`
 /// tracks startup state via fabryk-core's service lifecycle.
-async fn run_mcp_server(
-    model: Arc<RwLock<GalaxyModel>>,
-    transport: Transport,
-    mut watcher: Option<nms_watch::WatchHandle>,
-    updates: Option<Receiver<AppliedSaveUpdate>>,
+struct McpRunOptions {
     ready_tx: Option<std::sync::mpsc::SyncSender<Result<(), String>>>,
     control: ServerControl,
     service_handle: ServiceHandle,
+    save_scope: Option<SaveScopeContext>,
+}
+
+async fn run_mcp_server(
+    model: ActiveModel,
+    transport: Transport,
+    mut watcher: Option<nms_watch::WatchHandle>,
+    updates: McpUpdateReceivers,
+    options: McpRunOptions,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let McpRunOptions {
+        ready_tx,
+        control,
+        service_handle,
+        save_scope,
+    } = options;
     #[cfg(feature = "http")]
     let mut control = control;
     #[cfg(not(feature = "http"))]
     let _ = control;
     service_handle.set_state(ServiceState::Starting);
 
-    let nms_tools = NmsTools::new(Arc::clone(&model));
+    let nms_tools = if let Some(save_scope) = save_scope {
+        NmsTools::with_active_model_and_save_scope(model.clone(), save_scope)
+    } else {
+        NmsTools::with_active_model(model.clone())
+    };
     let tool_count = nms_tools.tool_count() + 1; // +1 for health
     let health = HealthTools::new("nms-copilot", env!("CARGO_PKG_VERSION"), tool_count);
 
     let composite = CompositeRegistry::new().add(nms_tools).add(health);
     let guidance = build_guidance();
-    let nms_resources = NmsResources::new(Arc::clone(&model));
+    let nms_resources = NmsResources::with_active_model(model.clone());
     let discoverable = DiscoverableRegistry::from_guidance(composite, &guidance);
 
     let server = FabrykMcpServer::new(discoverable)
@@ -699,6 +1088,7 @@ async fn run_mcp_server(
 
     // Extract notifier before serving (serve consumes the server)
     let notifier = server.notifier();
+    let mut revisions = model.subscribe_revisions();
 
     // Move only the receiver into the existing delta bridge. Keep the
     // WatchHandle here so its debouncer remains alive for the serving scope.
@@ -706,16 +1096,36 @@ async fn run_mcp_server(
         .as_mut()
         .map(|handle| std::mem::replace(&mut handle.receiver, std::sync::mpsc::channel().1));
     let mut delta_task = DeltaTaskGuard::default();
+    let notifier_for_switches = notifier.clone();
+    delta_task.2 = Some(tokio::spawn(async move {
+        while revisions.changed().await.is_ok() {
+            notifier_for_switches
+                .resource_updated(PLAYER_LOCATION_URI)
+                .await;
+            notifier_for_switches
+                .resource_updated(GALAXY_STATS_URI)
+                .await;
+            notifier_for_switches.resource_updated(BASES_URI).await;
+        }
+    }));
     if let Some(receiver) = watcher_rx {
-        let model_for_watcher = Arc::clone(&model);
+        let model_for_watcher = model.current();
         let notifier_for_watcher = notifier.clone();
         delta_task.0 = Some(tokio::spawn(async move {
             apply_deltas_loop(receiver, model_for_watcher, notifier_for_watcher).await;
         }));
     }
-    if let Some(receiver) = updates {
+    if let Some(receiver) = updates.legacy {
+        let notifier_for_updates = notifier.clone();
         delta_task.1 = Some(tokio::spawn(async move {
-            observe_applied_updates(receiver, notifier).await;
+            observe_applied_updates(receiver, notifier_for_updates).await;
+        }));
+    }
+    if let Some(receiver) = updates.routed {
+        let model_for_updates = model.clone();
+        let notifier_for_updates = notifier.clone();
+        delta_task.3 = Some(tokio::spawn(async move {
+            observe_routed_updates(receiver, notifier_for_updates, model_for_updates).await;
         }));
     }
 
@@ -805,16 +1215,27 @@ async fn run_mcp_server(
     Ok(())
 }
 
+#[derive(Default)]
+struct McpUpdateReceivers {
+    legacy: Option<Receiver<AppliedSaveUpdate>>,
+    routed: Option<Receiver<RoutedAppliedSaveUpdate>>,
+}
+
 /// Own the delta task so every early return cancels it instead of detaching it.
 #[derive(Default)]
 struct DeltaTaskGuard(
+    Option<tokio::task::JoinHandle<()>>,
+    Option<tokio::task::JoinHandle<()>>,
     Option<tokio::task::JoinHandle<()>>,
     Option<tokio::task::JoinHandle<()>>,
 );
 
 impl DeltaTaskGuard {
     async fn abort_and_join(mut self) {
-        for task in [self.0.take(), self.1.take()].into_iter().flatten() {
+        for task in [self.0.take(), self.1.take(), self.2.take(), self.3.take()]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
             let _ = task.await;
         }
@@ -823,7 +1244,7 @@ impl DeltaTaskGuard {
 
 impl Drop for DeltaTaskGuard {
     fn drop(&mut self) {
-        for task in [&self.0, &self.1].into_iter().flatten() {
+        for task in [&self.0, &self.1, &self.2, &self.3].into_iter().flatten() {
             task.abort();
         }
     }
@@ -1013,9 +1434,7 @@ async fn observe_applied_updates(receiver: Receiver<AppliedSaveUpdate>, notifier
                     // Complete player state and source version can change even
                     // when the atlas delta is empty, so location is invalidated
                     // for every applied update.
-                    notifier.resource_updated(PLAYER_LOCATION_URI).await;
-                    notify_delta_resources(&notifier, &event.update.delta, event.names_changed)
-                        .await;
+                    notify_applied_update(&notifier, &event).await;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
@@ -1024,68 +1443,181 @@ async fn observe_applied_updates(receiver: Receiver<AppliedSaveUpdate>, notifier
     }
 }
 
-async fn notify_delta_resources(
-    notifier: &Notifier,
+async fn observe_routed_updates(
+    receiver: Receiver<RoutedAppliedSaveUpdate>,
+    notifier: Notifier,
+    model: ActiveModel,
+) {
+    let mut interval = tokio::time::interval(Duration::from_millis(100));
+    let mut revisions = model.subscribe_revisions();
+    loop {
+        interval.tick().await;
+        loop {
+            match receiver.try_recv() {
+                Ok(event) => {
+                    if *revisions.borrow_and_update() != event.generation {
+                        continue;
+                    }
+                    let notifications = routed_notifications(
+                        &event.update.update.delta,
+                        event.update.names_changed,
+                    );
+                    let notifier_for_emit = notifier.clone();
+                    let _ = emit_for_generation(
+                        &mut revisions,
+                        event.generation,
+                        notifications,
+                        move |notification| {
+                            let notifier = notifier_for_emit.clone();
+                            async move { deliver_notification(&notifier, notification).await }
+                        },
+                    )
+                    .await;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UpdateNotification {
+    Resource(&'static str),
+    LocalInfo(String),
+    Log {
+        logger: &'static str,
+        data: serde_json::Value,
+    },
+}
+
+fn routed_notifications(
     delta: &nms_core::SaveDelta,
     names_changed: bool,
-) {
+) -> Vec<UpdateNotification> {
+    let mut notifications = vec![UpdateNotification::Resource(PLAYER_LOCATION_URI)];
+    notifications.extend(delta_notifications(delta, names_changed));
+    notifications
+}
+
+fn delta_notifications(
+    delta: &nms_core::SaveDelta,
+    names_changed: bool,
+) -> Vec<UpdateNotification> {
+    let mut notifications = Vec::new();
     if let Some(moved) = &delta.player_moved {
-        log::info!("Live update: player moved");
-        notifier.log(fabryk_mcp::model::LoggingLevel::Info, "nms-copilot", serde_json::json!({
-            "event": "player_moved", "from": format!("{}", moved.from), "to": format!("{}", moved.to)
-        })).await;
+        notifications.push(UpdateNotification::LocalInfo(
+            "Live update: player moved".to_owned(),
+        ));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "player_moved",
+                "from": format!("{}", moved.from),
+                "to": format!("{}", moved.to),
+            }),
+        });
     }
     if !delta.new_systems.is_empty() {
-        let names: Vec<&str> = delta
+        let names = delta
             .new_systems
             .iter()
-            .filter_map(|system| system.name.as_deref())
-            .collect();
-        log::info!("Live update: {} new system(s)", delta.new_systems.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_systems", "count": delta.new_systems.len(), "names": names
-                }),
-            )
-            .await;
+            .filter_map(|system| system.name.clone())
+            .collect::<Vec<_>>();
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new system(s)",
+            delta.new_systems.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_systems", "count": delta.new_systems.len(), "names": names
+            }),
+        });
     }
     if !delta.new_planets.is_empty() {
-        log::info!("Live update: {} new planet(s)", delta.new_planets.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_planets", "count": delta.new_planets.len()
-                }),
-            )
-            .await;
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new planet(s)",
+            delta.new_planets.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_planets", "count": delta.new_planets.len()
+            }),
+        });
     }
     if !delta.new_bases.is_empty() {
-        let names: Vec<&str> = delta
+        let names = delta
             .new_bases
             .iter()
-            .map(|base| base.name.as_str())
-            .collect();
-        log::info!("Live update: {} new base(s)", delta.new_bases.len());
-        notifier
-            .log(
-                fabryk_mcp::model::LoggingLevel::Info,
-                "nms-copilot",
-                serde_json::json!({
-                    "event": "new_bases", "count": delta.new_bases.len(), "names": names
-                }),
-            )
-            .await;
+            .map(|base| base.name.clone())
+            .collect::<Vec<_>>();
+        notifications.push(UpdateNotification::LocalInfo(format!(
+            "Live update: {} new base(s)",
+            delta.new_bases.len()
+        )));
+        notifications.push(UpdateNotification::Log {
+            logger: "nms-copilot",
+            data: serde_json::json!({
+                "event": "new_bases", "count": delta.new_bases.len(), "names": names
+            }),
+        });
     }
     if !delta.new_systems.is_empty() || !delta.new_planets.is_empty() || names_changed {
-        notifier.resource_updated(GALAXY_STATS_URI).await;
+        notifications.push(UpdateNotification::Resource(GALAXY_STATS_URI));
     }
     if !delta.new_bases.is_empty() || !delta.modified_bases.is_empty() {
-        notifier.resource_updated(BASES_URI).await;
+        notifications.push(UpdateNotification::Resource(BASES_URI));
+    }
+    notifications
+}
+
+async fn emit_for_generation<F, Fut>(
+    revisions: &mut tokio::sync::watch::Receiver<u64>,
+    generation: u64,
+    notifications: Vec<UpdateNotification>,
+    mut emit: F,
+) -> bool
+where
+    F: FnMut(UpdateNotification) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    for notification in notifications {
+        if *revisions.borrow() != generation {
+            return false;
+        }
+        tokio::select! {
+            biased;
+            changed = revisions.changed() => {
+                if changed.is_err() || *revisions.borrow_and_update() != generation {
+                    return false;
+                }
+            }
+            () = emit(notification) => {}
+        }
+    }
+    true
+}
+
+async fn notify_applied_update(notifier: &Notifier, event: &AppliedSaveUpdate) {
+    let notifications = routed_notifications(&event.update.delta, event.names_changed);
+    for notification in notifications {
+        deliver_notification(notifier, notification).await;
+    }
+}
+
+async fn deliver_notification(notifier: &Notifier, notification: UpdateNotification) {
+    match notification {
+        UpdateNotification::Resource(uri) => {
+            notifier.resource_updated(uri).await;
+        }
+        UpdateNotification::LocalInfo(message) => log::info!("{message}"),
+        UpdateNotification::Log { logger, data } => {
+            notifier
+                .log(fabryk_mcp::model::LoggingLevel::Info, logger, data)
+                .await;
+        }
     }
 }
 

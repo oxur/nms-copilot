@@ -28,6 +28,8 @@ pub enum WatchError {
         /// Display message from the parser.
         String,
     ),
+    /// The checked source is not the registered identity pinned by the caller.
+    IdentityMismatch,
 }
 
 impl fmt::Display for WatchError {
@@ -36,6 +38,10 @@ impl fmt::Display for WatchError {
             Self::SaveNotFound(p) => write!(f, "save file not found: {}", p.display()),
             Self::NotifyError(e) => write!(f, "file watcher error: {e}"),
             Self::ParseError(e) => write!(f, "save parse error during watch: {e}"),
+            Self::IdentityMismatch => write!(
+                f,
+                "save identity changed; registered replica was left untouched"
+            ),
         }
     }
 }

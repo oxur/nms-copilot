@@ -103,7 +103,7 @@ nms convert --ga 0x01717D8A4EA2
 
 The examples below use the one-shot CLI (`nms`). In the REPL, omit `nms` for the shared `find`, `show`, `stats`, `route`, `convert`, and `list` commands. The CLI also provides `saves`, `export`, `import`, and `completions`.
 
-Save-backed CLI commands accept `--save /path/to/save.hg` or `--slot N`; otherwise they use the most recently modified discovered save. The REPL works with the save chosen at startup. Use `nms <command> --help` for all options. See [save selection and configuration](docs/configuration.md) for setup and precedence.
+Save-backed CLI commands accept an exact `--save /path/to/save.hg`, `--profile SELECTOR`, or `--account SELECTOR --slot N`. Without a one-shot selector they reopen the last deliberate choice; ambiguous or unavailable choices require explicit recovery. `nms profiles use SELECTOR` remembers a registered profile or replica. The native REPL offers a cancellable chooser when first-run selection is ambiguous. Use `nms <command> --help` for all options. See [save selection and configuration](docs/configuration.md) for precedence and recovery.
 
 ### Search
 
@@ -140,7 +140,9 @@ nms info                              # save overview, player location, discover
 nms show system 369                   # system details + all planets
 nms show base "Acadia National Park"  # base details with portal glyphs
 nms stats --biomes                    # biome distribution table
-nms saves                             # list all save slots
+nms saves                             # read save names and slot metadata
+nms saves --details                   # include physical paths and both files
+nms saves --root /path/to/NMS --json   # scan an explicit account-container root
 ```
 
 ### Coordinate Conversion
@@ -194,11 +196,20 @@ Add the `source` line to `~/.bashrc` to load it in future sessions. For other sh
 
 ### Multi-Save Support
 
-`nms saves` lists discovered accounts and their manual/auto save files. `--slot` chooses the newest file in that slot from the first name-sorted account; an explicit `--save` path takes precedence.
+`nms saves` reads a bounded, read-only inventory of save names, context, last-recorded platform, file update times, and manual/auto status. Repeat `--root PATH` to inventory account-container directories; without it, the command uses the existing host save root. `--details` shows paths, both physical versions and diagnostics. `--json` emits the schema-versioned report. A malformed newest file stays visibly failed; its older partner's metadata is not substituted. `--slot` behavior for other save-backed commands is unchanged. See [save inventory output and JSON](docs/saves.md).
+
+`nms profiles` registers roots and keeps local account, replica, and profile IDs stable across scans. It lets you add local aliases, explicitly link or separate possible copies, and deliberately remember a save choice; it does not modify game files. See [durable profiles and aliases](docs/profiles.md) for the command grammar and recovery behavior.
 
 ```bash
-nms info --slot 3                   # use save slot 3 instead of most recent
-nms find --slot 5 --biome Lush      # search slot 5's discoveries
+nms profiles --app-dir ~/.nms-copilot register /path/to/account-container
+nms profiles --app-dir ~/.nms-copilot list --json
+nms profiles --app-dir ~/.nms-copilot refresh
+nms profiles use "main - Xbox"
+```
+
+```bash
+nms info --profile "main - Xbox"    # one-shot exact profile selector
+nms find --account Xbox --slot 5 --biome Lush
 ```
 
 ### Interactive REPL
@@ -208,7 +219,7 @@ Start with a save file, then explore without repeating its path. The transcript 
 ```text
 $ nms-copilot --save /path/to/save.hg
 
-[Euclid | 644 planets] 🚀 set position "Acadia National Park"
+[main - Xbox | Euclid | 644 planets] 🚀 set position "Acadia National Park"
 Position set to Acadia National Park
 
 [Euclid | 644 planets] 🚀 find --biome Lava --nearest 3
@@ -231,6 +242,10 @@ Selecting a galaxy changes the view; your physical location still comes from the
 
 | REPL command | What it does |
 |--------------|--------------|
+| `saves` | List registered saves, slots, status, and the active replica without changing selection |
+| `use "alias or save name"` | Switch to an exact registered alias/name/profile ID/replica ID |
+| `use --account "Xbox saves" --slot 3` | Switch by exact account and one-based slot |
+| `use` | Open the native chooser; Escape or Ctrl-C cancels and keeps the current save |
 | `galaxy [index-or-name]` | Show discovered galaxies or select a galaxy view |
 | `set position <base>` | Use a named base as the distance reference |
 | `set biome <biome>` | Set the default biome for searches and routes |
@@ -242,6 +257,8 @@ Selecting a galaxy changes the view; your physical location still comes from the
 | `help` / `exit` / `quit` | Show help or end the session |
 
 `last` keeps the response as it appeared when you ran the query. Run the query again for current data. `info` reports the loaded model and physical player location; `status` reports your session settings. See [REPL exploration](docs/exploration.md) for galaxy views, reference positions, and session behavior.
+
+Use double quotes around selectors with spaces or Unicode. Tab completes command names; model-backed base and system suggestions follow the active save after a successful switch. The history editor stays open, so the existing file-backed command history is retained.
 
 ---
 
@@ -298,7 +315,7 @@ nms-copilot --headless --save /path/to/save.hg                        # stdio
 nms-copilot --headless --http 127.0.0.1:5099 --save /path/to/save.hg   # HTTP
 ```
 
-Stdio reserves stdout for the MCP protocol. Both modes follow the selected save when watching is enabled. Clients can read current location with `where_am_i` or subscribe to `nms://player/location` updates.
+Stdio reserves stdout for the MCP protocol. Both modes follow the selected save when watching is enabled. Clients can read current location with `where_am_i` or subscribe to `nms://player/location` updates. Both transports also provide read-only `list_saves` inventory and optional exact per-request `save` scope on model-backed tools; see [MCP save scope](docs/mcp-http.md#save-inventory-and-per-request-reads) for selectors, ambiguity handling, and privacy boundaries.
 
 Watch and cache settings live in `~/.nms-copilot/config.toml`:
 
@@ -311,7 +328,7 @@ debounce_ms = 500
 enabled = true
 ```
 
-The cache is separate from your save and is rebuilt when stale or incompatible. Use `--no-cache` to bypass it. If you retain community data only in a library-managed cache, keep its source CSV: a rebuild from the game save cannot restore those imported records. The guides cover [live updates and caching](docs/live-atlas.md) and [HTTP MCP connections](docs/mcp-http.md).
+The cache is separate from your save and is rebuilt when stale or incompatible. Exact `--save` selectors that pass through a symlink use a cache subdirectory keyed by the pinned physical source, so retargeting an alias cannot reuse the previous target's atlas. Direct paths and registered-save cache namespaces keep their existing behavior. Standard macOS `/tmp` and `/var` aliases are treated as ordinary path prefixes. Use `--no-cache` to bypass cache reads and writes. If you retain community data only in a library-managed cache, keep its source CSV: a rebuild from the game save cannot restore those imported records. The guides cover [live updates and caching](docs/live-atlas.md) and [HTTP MCP connections](docs/mcp-http.md).
 
 ---
 
@@ -336,7 +353,7 @@ From the checkout, try a synthetic save without accessing your game data:
 cargo run -p nms-cli --bin nms -- find --save data/test/save56_multi_system.json --biome Lush
 ```
 
-For your own save, pass `--save /path/to/save.hg`. Without an explicit path, the REPL uses configured or discovered saves and offers interactive setup if none is found. Run `nms-copilot --setup` to open the questionnaire yourself.
+For your own save, pass `--save /path/to/save.hg`. Without a one-shot selector, startup reopens the last deliberate choice, then accepts a sole candidate or offers the native chooser when appropriate. Run `nms-copilot --setup` to force the chooser.
 
 ---
 

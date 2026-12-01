@@ -5,6 +5,10 @@
 //! account and slot components in [`cache_path_for_save`] come from the
 //! immediate parent directory name and file stem. This mapping is not
 //! canonicalized, and distinct save paths can therefore map to the same cache.
+//! Copilot startup adds a physical-source digest subdirectory for exact
+//! selectors that pass through a selected symlink; standard macOS `/tmp` and
+//! `/var` aliases remain ordinary prefixes. This lexical helper remains
+//! unchanged for direct paths and registered-replica namespaces.
 //!
 //! # Examples
 //!
@@ -92,6 +96,15 @@ pub fn cache_path_for_save(save_path: &std::path::Path) -> PathBuf {
         .join("galaxy.rkyv")
 }
 
+/// Cache namespace for one registered replica and concrete physical save file.
+pub fn cache_path_for_replica(replica_id: &str, save_file_name: &std::ffi::OsStr) -> PathBuf {
+    data_dir()
+        .join("profiles-cache")
+        .join(replica_id)
+        .join(save_file_name)
+        .join("galaxy.rkyv")
+}
+
 /// Create the data root directory recursively if needed.
 ///
 /// This does not create the config, history, or cache files. Resolving the
@@ -152,6 +165,15 @@ mod tests {
         let save = std::path::Path::new("/nms/st_12345/save.hg");
         let path = cache_path_for_save(save);
         assert!(path.ends_with("st_12345/save/galaxy.rkyv"));
+    }
+
+    #[test]
+    fn test_registered_cache_path_separates_physical_files_for_one_replica() {
+        let manual = cache_path_for_replica("replica-1", std::ffi::OsStr::new("save.hg"));
+        let autosave = cache_path_for_replica("replica-1", std::ffi::OsStr::new("save2.hg"));
+        assert_ne!(manual, autosave);
+        assert!(manual.ends_with("profiles-cache/replica-1/save.hg/galaxy.rkyv"));
+        assert!(autosave.ends_with("profiles-cache/replica-1/save2.hg/galaxy.rkyv"));
     }
 
     #[test]

@@ -28,6 +28,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 csv = { workspace = true }
 clap_complete = { workspace = true }
+dirs = "6"
 
 [dev-dependencies]
 assert_cmd = { workspace = true }

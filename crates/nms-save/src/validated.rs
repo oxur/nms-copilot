@@ -7,6 +7,8 @@
 //! value. The legacy [`crate::parse_save`] path remains available when callers
 //! need its compatibility behavior instead.
 
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use nms_core::{GalacticAddress, PlayerBase, PlayerState};
@@ -19,6 +21,7 @@ use crate::address::{
 use crate::error::SaveError;
 use crate::mapping::{KeyMapping, deobfuscate_json};
 use crate::model::{PersistentPlayerBase, RawDiscoveryRecord, SaveRoot};
+use crate::profile_identity::NativeSaveEvidence;
 
 /// An owned typed save with checked addresses from the original JSON value.
 ///
@@ -33,6 +36,7 @@ pub struct ValidatedSave {
     discoveries: Vec<GalacticAddress>,
     player_state: PlayerState,
     bases: Vec<PlayerBase>,
+    native_save_evidence: NativeSaveEvidence,
 }
 
 impl ValidatedSave {
@@ -47,6 +51,13 @@ impl ValidatedSave {
     /// ```
     pub fn root(&self) -> &SaveRoot {
         &self.root
+    }
+
+    /// Return the private native identity classification captured from the
+    /// same checked source value. Raw known values are redacted from `Debug`
+    /// and are not part of the legacy [`SaveRoot`] model or CLI inventory.
+    pub fn native_save_evidence(&self) -> &NativeSaveEvidence {
+        &self.native_save_evidence
     }
 
     /// Return the active player state built with checked address values.
@@ -163,7 +174,19 @@ pub fn parse_validated_save(json: &[u8]) -> Result<ValidatedSave, SaveError> {
 
 pub(crate) fn parse_validated_save_bytes(raw: &[u8]) -> Result<ValidatedSave, SaveError> {
     let decompressed = crate::decompress::decompress_save(raw)?;
-    let json = crate::sanitize_for_json(&decompressed);
+    parse_decompressed_validated_save(&decompressed)
+}
+
+pub(crate) fn parse_validated_save_bytes_bounded(
+    raw: &[u8],
+    max_decoded_bytes: usize,
+) -> Result<ValidatedSave, SaveError> {
+    let decompressed = crate::decompress::decompress_save_bounded(raw, max_decoded_bytes)?;
+    parse_decompressed_validated_save(&decompressed)
+}
+
+fn parse_decompressed_validated_save(decompressed: &[u8]) -> Result<ValidatedSave, SaveError> {
+    let json = crate::sanitize_for_json(decompressed);
     let value = if crate::is_obfuscated_bytes(json.as_bytes()) {
         let mapping = KeyMapping::bundled();
         deobfuscate_json(json.as_bytes(), &mapping)?
@@ -208,10 +231,64 @@ pub fn parse_validated_save_file(path: &Path) -> Result<ValidatedSave, SaveError
     NmsSaveParser.parse(&raw)
 }
 
+/// Read and check a save file with explicit raw and decoded byte limits.
+///
+/// The file is read once from an opened handle. Its opened-handle metadata and
+/// the metadata reached again through `path` must retain the same length and
+/// modification time across the read. Native identity evidence and the typed
+/// save are both derived from those exact bytes.
+///
+/// # Errors
+///
+/// Returns [`SaveError::RawLimitExceeded`] or
+/// [`SaveError::DecodedLimitExceeded`] when either configured bound is
+/// exceeded, [`SaveError::SourceChanged`] when the file observation changes
+/// during reading, and the existing checked parser errors for invalid data.
+///
+/// # Panics
+///
+/// Inherits parser panic conditions documented by
+/// [`parse_validated_save_file`].
+pub fn parse_validated_save_file_bounded(
+    path: &Path,
+    limits: crate::InventoryLimits,
+) -> Result<ValidatedSave, SaveError> {
+    let mut file = File::open(path)?;
+    let before = file.metadata()?;
+    if before.len() > limits.max_raw_bytes as u64 {
+        return Err(SaveError::RawLimitExceeded {
+            limit: limits.max_raw_bytes,
+        });
+    }
+
+    let read_limit = u64::try_from(limits.max_raw_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut raw = Vec::new();
+    file.by_ref().take(read_limit).read_to_end(&mut raw)?;
+    if raw.len() > limits.max_raw_bytes {
+        return Err(SaveError::RawLimitExceeded {
+            limit: limits.max_raw_bytes,
+        });
+    }
+
+    let after = file.metadata()?;
+    let path_after = fs::metadata(path)?;
+    if metadata_changed(&before, &after) || metadata_changed(&before, &path_after) {
+        return Err(SaveError::SourceChanged);
+    }
+    parse_validated_save_bytes_bounded(&raw, limits.max_decoded_bytes)
+}
+
+fn metadata_changed(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    before.len() != after.len() || before.modified().ok() != after.modified().ok()
+}
+
 fn validated_from_value(value: Value) -> Result<ValidatedSave, SaveError> {
     let object = value
         .as_object()
         .ok_or_else(|| address_error(invalid_type("/", "an object")))?;
+    let native_save_evidence = NativeSaveEvidence::from_common_state(object.get("CommonStateData"));
     let active_context_value = object.get("ActiveContext").ok_or_else(|| {
         address_error(AddressDecodeError::Missing {
             path: "/ActiveContext".into(),
@@ -297,6 +374,7 @@ fn validated_from_value(value: Value) -> Result<ValidatedSave, SaveError> {
         discoveries,
         player_state,
         bases,
+        native_save_evidence,
     })
 }
 
@@ -447,5 +525,51 @@ fn address_error(error: AddressDecodeError) -> SaveError {
 fn json_error(error: serde_json::Error) -> SaveError {
     SaveError::JsonParseError {
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod bounded_file_tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_validated_save_file_bounded_accepts_within_limits() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("save.json");
+        fs::write(
+            &path,
+            include_bytes!("../../../data/test/save56_minimal.json"),
+        )
+        .unwrap();
+
+        let save = parse_validated_save_file_bounded(&path, crate::InventoryLimits::default())
+            .expect("fixture fits default bounds");
+        assert!(save.root().version > 0);
+    }
+
+    #[test]
+    fn test_parse_validated_save_file_bounded_rejects_raw_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("save.json");
+        fs::write(
+            &path,
+            include_bytes!("../../../data/test/save56_minimal.json"),
+        )
+        .unwrap();
+
+        let error = parse_validated_save_file_bounded(
+            &path,
+            crate::InventoryLimits {
+                max_raw_bytes: 1,
+                max_decoded_bytes: crate::DEFAULT_MAX_DECODED_BYTES,
+            },
+        )
+        .expect_err("fixture exceeds the one-byte raw limit");
+        assert!(matches!(error, SaveError::RawLimitExceeded { limit: 1 }));
+        assert!(
+            !error
+                .to_string()
+                .contains(directory.path().to_str().unwrap())
+        );
     }
 }

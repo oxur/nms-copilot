@@ -373,6 +373,10 @@ pub fn dispatch(
             ))
         }
 
+        Action::Saves | Action::Use { .. } => {
+            return Err("`saves` and `use` are handled by the active REPL session".into());
+        }
+
         Action::Help => Ok(help_text()),
 
         Action::Map | Action::Exit | Action::Quit => Ok(String::new()),
@@ -915,6 +919,8 @@ Commands:
   reset      Reset session state (position, biome, warp-range, all)
   status     Show current session state
   info       Show loaded model summary
+  saves      List registered saves (read-only)
+  use        Switch saves by exact selector, account/slot, or bare use for the chooser
   last       Show the last successful query result snapshot
   help       Show this help message
   exit/quit  Exit the REPL
@@ -937,6 +943,9 @@ Examples:
   set warp-range 2500
   reset biome
   status
+  saves
+  use \"main - Xbox\"
+  use --account \"My Xbox saves\" --slot 3
 "
     .into()
 }

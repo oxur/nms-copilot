@@ -4,7 +4,7 @@
 //! reference knowledge with owned base and system name vectors supplied by the
 //! caller. The model names are a snapshot: constructing the completer consumes
 //! those vectors, and it does not observe later model updates. The current REPL
-//! builds this snapshot once before its editor loop.
+//! builds a new completer when the active save generation changes.
 //!
 //! Suggestions are context heuristics, not parser validation. For example,
 //! list completion omits the parseable `terrain-types` target, and route target
@@ -22,7 +22,7 @@
 //! does not read standard input, a terminal, files, or the model.
 //!
 //! Provides context-aware completions:
-//! - Command names (find, show, stats, convert, info, last, help, exit, quit)
+//! - Command names (find, show, stats, convert, info, last, saves, use, help, exit, quit)
 //! - Subcommand names (show system, show base)
 //! - Flag names (--biome, --nearest, etc.)
 //! - Biome names from the Biome enum
@@ -59,8 +59,8 @@ impl CopilotCompleter {
     /// Create a completer that owns the supplied model-name snapshot.
     ///
     /// The vectors are consumed as provided; they are not sorted, deduplicated,
-    /// or refreshed when the model changes. The REPL currently constructs this
-    /// snapshot once before entering its editor loop.
+    /// or refreshed when the model changes. The REPL constructs a new completer
+    /// snapshot when it publishes a different active save generation.
     ///
     /// # Examples
     ///
@@ -93,7 +93,7 @@ impl CopilotCompleter {
     /// ]);
     /// assert_eq!(
     ///     c.complete("", 0).into_iter().map(|s| s.value).collect::<Vec<_>>(),
-    ///     vec!["convert", "exit", "find", "galaxy", "help", "info", "last", "list", "map", "quit", "reset", "route", "set", "show", "stats", "status"],
+    ///     vec!["convert", "exit", "find", "galaxy", "help", "info", "last", "list", "map", "quit", "reset", "route", "saves", "set", "show", "stats", "status", "use"],
     /// );
     /// assert_eq!(
     ///     c.complete("list ", 5).into_iter().map(|s| s.value).collect::<Vec<_>>(),
@@ -117,7 +117,7 @@ impl CopilotCompleter {
 
 const COMMANDS: &[&str] = &[
     "convert", "exit", "find", "galaxy", "help", "info", "last", "list", "map", "quit", "reset",
-    "route", "set", "show", "stats", "status",
+    "route", "saves", "set", "show", "stats", "status", "use",
 ];
 
 const SHOW_SUBCOMMANDS: &[&str] = &["system", "base"];

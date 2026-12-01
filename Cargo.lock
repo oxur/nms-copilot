@@ -2119,6 +2119,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "csv",
+ "dirs 6.0.0",
  "nms-core",
  "nms-graph",
  "nms-query",
@@ -2165,6 +2166,7 @@ dependencies = [
  "reedline 0.46.0",
  "serde",
  "serde_json",
+ "sha2",
  "tabled 0.20.0",
  "tempfile",
  "thiserror 2.0.18",
@@ -2246,6 +2248,8 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.18",
+ "toml 1.0.6+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]
@@ -4171,6 +4175,7 @@ dependencies = [
  "atomic",
  "getrandom 0.4.2",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 

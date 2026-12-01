@@ -34,5 +34,6 @@ pub use snapshot::SaveSnapshot;
 /// Watcher configurations, handles, observations, and start functions.
 pub use watcher::{
     SaveObservation, WatchConfig, WatchHandle, WatchObservationHandle, WatchUpdateHandle,
-    start_watching, start_watching_observations, start_watching_updates,
+    start_watching, start_watching_observations, start_watching_observations_pinned,
+    start_watching_updates,
 };
