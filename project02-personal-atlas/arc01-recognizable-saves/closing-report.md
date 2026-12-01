@@ -78,3 +78,16 @@ Final custody checks found three documentation hunks from an iteration 04 patch 
 - Project02 P02-01 and the other project-scope consumer rows remain in their governing acceptance ledger. No later-arc work was opened.
 
 [Arc plan](arc-plan.md) versions preserve authorization and the current slice history. [Arc ledger](ledger.md) records the evidence and status for each criterion. The only changes that bubbled into runtime design are recorded under Slice04’s watched-identity and physical-file cache corrections and the exact load rules carried by Slice05. Project-level acceptance uses the project’s existing rows and authority.
+
+## Hosted validation and household preparation — 2026-11-30
+
+Duncan authorized GitHub publication of exact `41d4abfbca9f838d7faf2e397ed84f2d277bf8e2`. The checked `main` tip was still `57da638330749ccbc88597da2b476c0962fda5a0`. Pushed the candidate as `codex/project02-arc01-candidate-v3` and verified the same head on [draft PR #19](https://github.com/oxur/nms-copilot/pull/19), targeting `main`.
+
+[Push CI](https://github.com/oxur/nms-copilot/actions/runs/46580264209) and [PR CI](https://github.com/oxur/nms-copilot/actions/runs/46580341713) both reached terminal failure on attempt 1. In both runs Ubuntu workspace tests, macOS workspace tests, declared Rust 1.91, and stable all-feature and no-default-HTTP tests passed. Check and Windows failed independently.
+
+- [Check](https://github.com/oxur/nms-copilot/actions/runs/46580341713/job/142413001944) failed at Clippy. Rust 1.100.1 reproduces `needless_bool` in `nms-graph/src/query.rs:53` and `needless_range_loop` in `nms-graph/src/route.rs:534` on both exact candidate and unchanged `main`. Git confirms that Arc01 leaves the `nms-graph` crate byte-identical to this base.
+- [Windows](https://github.com/oxur/nms-copilot/actions/runs/46580341713/job/142413002253) failed the profile-selector integration test at `crates/nms-cli/tests/profiles_integration.rs:458` before the selection assertions. Both Windows runs passed 5 of the 6 tests in that binary and stopped there. Registration in the test sets only `HOME`, but `dirs` resolves the Windows profile with `SHGetKnownFolderPath(FOLDERID_Profile)`. The explicit temporary-store listing consequently lacks the fixture profiles. A01-08 remains open.
+
+Duncan expects four household saves, two Steam and two Xbox. Read-only preparation registered the conventional local save root under separate temporary Copilot settings. The local inventory has nine current replicas across three account directories and two unresolved slots. The seven Steam-labelled rows share one native save ID and include four distinct preferred-file byte sequences. This supports possible-copy suggestions. It does not establish which rows are the operator's two intended saves. Both Xbox-labelled rows are available. File age is sufficient for an identity and selection witness using the existing snapshots.
+
+The joint chooser and switch await agreement on the household entries to exercise. The preparation verified all 34 game-file hashes and the normal Copilot settings. The isolated registry still has no remembered selection. A01-06 remains open.
